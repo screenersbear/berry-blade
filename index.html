@@ -726,8 +726,8 @@
     #fade .lockup.big .blk { font-size: 34px; } #fade .lockup.big .bar { font-size: 10px; }
   }
 </style>
-<script src="charkit.js?v=20261213a"></script>
-<script src="movelab.js?v=20261222d"></script>
+<script src="charkit.js?v=20261222b"></script>
+<script src="movelab.js?v=20261222l"></script>
 <script src="characters.js?v=20261014t"></script>
 <script src="shading.js?v=20261109d"></script>
 <script src="score.js?v=20261121w"></script>
@@ -738,7 +738,7 @@
 <script src="levelkit.js?v=20261120c"></script>
 <script src="level-edits.js?v=0"></script>
 <script src="models/models.js?v=20261121104217"></script>
-<script src="models/heroes.js?v=20261222161500"></script>
+<script src="models/heroes.js?v=20261222224500"></script>
 <script src="story.js?v=20261018a"></script>
 <script src="shore.js?v=20261015a" defer></script>
 <script src="ambience.js?v=20261018a" defer></script>
@@ -984,6 +984,10 @@ const BT = window.BERRY_BEACHTEST || /[?&]beachtest(&|$)/.test(location.search) 
 // the movement (movelab.js) in every level, with the BODY FIRST blows: the test room's, the default since 2026-12-22 (Starky: "it feels much better, way better", then
 // yes to it in the main game). ?oldmove: as it was before
 const MOVE = window.BerryMove && !/[?&]oldmove(&|$)/.test(location.search) ? window.BerryMove.setup(THREE, { hinge: (...a) => hmHinge(...a) }) : null;
+// the eight combat ideas from the test room, in every level (Starky, 2026-12-22: "all the combat changes looks great. let's add all of this to the main game"): combo rhythm, hit pause,
+// hit direction, counterweight, follow-through, clear tells, run-in, fight idle. ?noideas: without them; ?noideas=tells,runin: without those (the names are movelab.js's o.IDEAS)
+const idea = k => !!(MOVE && MOVE.on && MOVE.ideas[k]);
+const foeNear = p => baddies.some(b => !b.gone && !b.dead && !b.sad && !b.flee && !b.sleep && !b.calm && !b.npc && b.happyT === undefined && Math.abs(b.x - p.x) < 340 && Math.abs(b.y - p.y) < 160) || !!(bossIn && enemy && !enemy.dead && Math.abs(enemy.x - p.x) < 420 && Math.abs(enemy.y - p.y) < 220);   // (someone who means her harm, close by, on her level: the fight idle's for that)
 const moveBlow = kind => !!(MOVE && rig && rig.hm && kind !== "stomp" && !partBlow && !shotNow && player && player.atkT >= 0);   // (one of Rose's or Camila's own blows: the style's freeze and push are for those)
 const OUTLINES = false;   // soft, outline-free look
 // ── characters made as 3D models: .glb files from Blender in models/, packed into models/models.js by .claude/berry-tools/make_models_js.py (the user, 2026-11-18: "I eventually want all the models to be this way")
@@ -1151,14 +1155,65 @@ function groundAt(x) {                    // the ground's height at x (px), or n
   for (let i = P.length - 1; i >= 0; i--) if (x >= P[i][0]) { const n = P[i + 1]; return GROUND + (n && n[0] > P[i][0] ? lerp(P[i][1], n[1], (x - P[i][0]) / (n[0] - P[i][0])) : P[i][1]); }
   return GROUND + P[0][1];
 }
+// Every incline and decline blends into the ground either side of it (Starky, 2026-12-22: "there's sort of like a ramp, and a line divides it at the top
+// and bottom of it. that shouldn't be there"). It's done here, to the ground every level is drawn from and walked on, so a level made later has it too:
+// each corner between a slope and what's next to it is a curve; at a room's edge the slope eases level, so it runs on smoothly into the next room's.
+// Sheer steps (and anything as steep as a wall) stay sharp. ?oldramps: as it was. The check for it: node tools/ramps.mjs
+const SOFT_RAMPS = !/[?&]oldramps(&|$)/.test(location.search), RAMP_R = 140, RAMP_WALL = 1.5;   // (how far each side of a corner the curve reaches, px, less on a short slope; how steep still counts as a ramp, rise over run)
+function softenGround(P, W) {                        // P: the ground's points in order, changed in place; W: the room's width
+  if (!P.length) return; const n = P.length, Q = [[P[0][0] - 900, P[0][1]], ...P, [P[n - 1][0] + 900, P[n - 1][1]]], out = [];
+  const seg = i => { const [x0, y0] = Q[i], [x1, y1] = Q[i + 1], L = x1 - x0; return L > 0 ? { L, s: (y1 - y0) / L } : null; };
+  for (let i = 1; i <= n; i++) { const [x, y] = Q[i], A = seg(i - 1), B = seg(i), edge = x === 0 || x === W, C = A && B && Math.abs(A.s) <= RAMP_WALL && Math.abs(B.s) <= RAMP_WALL && Math.abs(A.s - B.s) >= .01;
+    if (!C) { out.push(Q[i]); continue; }
+    if (edge && (x === 0 ? A.s === 0 : B.s === 0)) { const q = x === 0 ? B : A, d = x === 0 ? 1 : -1, D = Math.min(2 * RAMP_R, q.L * .45), c = [];   // (level at the door, up to the slope's own steepness by D in)
+      for (let j = 0; j <= 16; j++) { const u = j / 16; c.push([x + d * D * u, y + d * q.s * D * u * u * (2 - u)]); } out.push(...(d > 0 ? c : c.reverse())); continue; }
+    const R = Math.min(RAMP_R, A.L * .45, B.L * .45, x > 0 && x < W ? Math.min(x, W - x) : Infinity); if (R < 4) { out.push(Q[i]); continue; }
+    for (let j = 0; j <= 10; j++) { const u = j / 10, v = 1 - u; out.push([x + R * (2 * u - 1), v * v * (y - A.s * R) + 2 * u * v * y + u * u * (y + B.s * R)]); } }
+  P.splice(0, n, ...out);
+}
+const groundXs = q => [...new Set([...(q.steps || []), ...(q.ground || [])].map(p => p[0]))].sort((a, b) => a - b);   // (where a room's own ground points are, before their corners are rounded)
+const groundPts = (a, b) => [[a, groundAt(a + .01) ?? GROUND], ...PROFILE.filter(([x]) => x > a && x < b).map(([x, dy]) => [x, GROUND + dy]), [b, groundAt(b - .01) ?? GROUND]];   // (the ground from a to b as it is, to draw as ONE piece: a level builder that lays the ground slab by slab leaves a line at each slope)
+function groundRuns(pieces, apart) {                 // a level's pieces of ground, those a slope joins put together: [a, b, slope?]. Apart still: either side of a sheer step, or where apart(x) says so
+  if (!SOFT_RAMPS) return pieces.map(([a, b]) => [a, b, false]); const sheer = new Set(stepXs()), out = [];
+  pieces.forEach(([a, b]) => { const r = out[out.length - 1]; if (r && r.b === a && !sheer.has(a) && !(apart && apart(a))) { r.b = b; r.p.push([a, b]); } else out.push({ a, b, p: [[a, b]] }); });
+  return out.flatMap(r => { const P = groundPts(r.a, r.b); return P.some(q => Math.abs(q[1] - P[0][1]) > .5) ? [[r.a, r.b, true]] : r.p.map(([a, b]) => [a, b, false]); });
+}
 const stepXs = () => PROFILE.filter((q, i) => i && PROFILE[i - 1][0] === q[0]).map(q => q[0]);   // where the sheer steps are
+function groundSlab(pts, z0, z1, up, dn, bot, even) {   // the ground through pts (px) as one solid piece, z0 to z1 deep: from the ground + up down to the ground + dn along it, or flat at bot (even: the rock under the sand. Its top lit as if level, as rock's coloured by which way it faces and its face changed colour partway along a ramp; its columns no closer than 48 px, or the phone's lighter clay left streaks down its face)
+  if (even) { let x = -1e9; pts = pts.filter((p, i) => { if (i && i < pts.length - 1 && (p[0] - x < 48 || pts[pts.length - 1][0] - p[0] < 48)) return false; x = p[0]; return true; }); }
+  const C = pts.filter((p, i) => !i || p[0] - pts[i - 1][0] > .01).map(([x, y]) => [x * S, (GROUND - y) * S + up, bot ?? (GROUND - y) * S + dn]), n = C.length, pos = [], nor = [], uv = [], idx = [];   // (a column at each point, so the clay cuts it evenly: a flat shape's own long thin triangles, cut, left cracks you saw the sea through)
+  const face = (f, nz) => { const k = pos.length / 3; C.forEach((c, i) => { const [a, b] = f(c), g = nz ? null : [C[Math.max(0, i - 1)], C[Math.min(n - 1, i + 1)]], h = nz || even ? 0 : (g[1][1] - g[0][1]) / (g[1][0] - g[0][0]), L = Math.hypot(1, h);   // (nz: a face that's flat to the front or back; without: the top, its light turning smoothly with the slope)
+    pos.push(...a, ...b); for (let q = 0; q < 2; q++) nor.push(...(nz ? [0, 0, nz] : [-h / L, 1 / L, 0])); uv.push(a[0], nz ? a[1] : -a[2], b[0], nz ? b[1] : -b[2]); if (i) idx.push(k + i * 2 - 2, k + i * 2 - 1, k + i * 2 + 1, k + i * 2 - 2, k + i * 2 + 1, k + i * 2); }); };
+  face(([x, y]) => [[x, y, z0], [x, y, z1]]); face(([x, y, b]) => [[x, y, z1], [x, b, z1]], 1); face(([x, y, b]) => [[x, b, z0], [x, y, z0]], -1);
+  { const k = pos.length / 3; face(([x, y, b]) => [[x, b, z1], [x, b, z0]], 1); for (let i = k; i < pos.length / 3; i++) { nor[i * 3 + 1] = -1; nor[i * 3 + 2] = 0; } }   // (its underside)
+  [[C[0], -1], [C[n - 1], 1]].forEach(([[x, y, b], s]) => { const k = pos.length / 3; pos.push(x, y, z0, x, y, z1, x, b, z1, x, b, z0); for (let q = 0; q < 4; q++) nor.push(s, 0, 0); uv.push(z0, y, z1, y, z1, b, z0, b); idx.push(...(s < 0 ? [k, k + 2, k + 1, k, k + 3, k + 2] : [k, k + 1, k + 2, k, k + 2, k + 3])); });   // (its two ends)
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); return g;
+}
+// the check for all that (tools/ramps.mjs asks it of every room there is): rampRooms, every room with an incline in it; rampSeams, what's wrong with one's: a
+// corner left sharp, or ground that isn't one piece where a slope meets the flat (laid slab by slab, or a block that doesn't follow the slope). [] when it's right
+const rampRooms = () => WORLDS.flatMap((W, w) => W.stages.map((q, s) => ({ w, s, q })).filter(({ q }) => q && !q.big && rampCorners(q).length).map(({ w, s, q }) => ({ w, s, name: W.name + " " + (q.cell || "room " + s) })));
+function rampCorners(q) {                            // (where a room's slopes meet what's next to them: its own points, as they were put in)
+  const P = []; let d = 0; (q.steps || []).forEach(([x, dy]) => { P.push([x, d], [x, dy]); d = dy; }); (q.ground || []).forEach(p => P.push(p)); P.sort((a, b) => a[0] - b[0]);
+  const sl = (a, b) => !a || !b ? 0 : b[0] > a[0] ? (b[1] - a[1]) / (b[0] - a[0]) : Infinity;
+  return P.map((p, i) => [p[0], sl(P[i - 1], p), sl(p, P[i + 1])]).filter(([, a, b]) => Math.abs(a) <= RAMP_WALL && Math.abs(b) <= RAMP_WALL && Math.abs(a - b) >= .01).map(c => c[0]);
+}
+function rampSeams(w, s) {
+  levelGo(w, "room", s, "rose"); scene.updateMatrixWorld(true); const bad = [], P = PROFILE, rc = new THREE.Raycaster(), D = new THREE.Vector3(0, -1, 0), solid = []; rc.layers.enableAll(); rc.far = 1.2;
+  let ps = null; for (let i = 1; i < P.length; i++) { const L = P[i][0] - P[i - 1][0], sl = L > 0 ? (P[i][1] - P[i - 1][1]) / L : null, ok = sl !== null && Math.abs(sl) <= RAMP_WALL; if (ok && ps !== null && Math.abs(sl - ps) > .17) bad.push("a sharp corner at " + Math.round(P[i - 1][0])); ps = ok ? sl : null; }
+  scene.traverse(m => { if (m.isMesh && !m.isInstancedMesh && !m.isSkinnedMesh && m.visible) solid.push(m); }); const sheer = stepXs();
+  for (const c of rampCorners(STAGES[s])) for (const z of [-.6, 2.2]) { let same = null;
+    for (let x = c - 60; x <= c + 60; x += 15) { if (x < 4 || x > WORLD - 4 || sheer.some(q => Math.abs(q - x) < 12 || (q - x) * (q - c) < 0) || GAPS.some(([a, b]) => (x > a - 12 && x < b + 12) || (Math.min(x, c) < a && Math.max(x, c) > b))) continue;   // (only what runs on unbroken from the corner)
+      const y = Y(groundAt(x)); rc.ray.origin.set(X(x), y + .6, z); rc.ray.direction.copy(D); const here = new Set(rc.intersectObjects(solid, false).filter(h => Math.abs(h.point.y - y) < .2).map(h => h.object)); same = same ? new Set([...same].filter(m => here.has(m))) : here; }
+    if (same && !same.size) { bad.push("the ground isn't one piece at " + Math.round(c)); break; } }
+  return bad;
+}
 function setPlatforms(s) {
   if (STAGES[s] && STAGES[s].big) return bigPlatforms(STAGES[s]);
   WORLD = CELL_W; PLATFORMS.length = 0; GAPS.length = 0; PROFILE.length = 0; const S = STAGES[s];
   (S.plats || SCREENS[S.h][S.boss ? "plats" : "plats2"]).forEach(([x, y, w, kind, o], i) => { if (S.crumble && crumbleGone.has(world + ":" + s + ":" + i)) return; PLATFORMS.push(S.crumble ? { x, y, w, kind, crumble: i } : { x, y, w, kind, ...(o || {}) }); });   // (o: its own, { sky: true } only from above)   // (a room's breakable platforms: the broken ones gone till you're back in the world)
   (S.gaps || []).forEach(g => { if (!(S.tbridge && world === 9 && tbDown())) GAPS.push(g); });   // (the beach's B7: bridged once its bridge is down)
   let d = 0; (S.steps || []).forEach(([x, dy]) => { PROFILE.push([x, d], [x, dy]); d = dy; });   // steps: [x, dy] → a sheer step at x
-  (S.ground || []).forEach(q => PROFILE.push(q)); PROFILE.sort((a, b) => a[0] - b[0]);
+  (S.ground || []).forEach(q => PROFILE.push(q)); PROFILE.sort((a, b) => a[0] - b[0]); if (SOFT_RAMPS) softenGround(PROFILE, CELL_W);
   CEILS.length = 0; (S.ceils || []).forEach(c => CEILS.push(c)); if (!stronghold && ceilsLive) CEILS.push(...hardCeils(s)); if (S.tbridge && world === 9 && !tbDown()) CEILS.push([TBR.g0, TBR.g1, GROUND - TBR.hang, "tb"]);   // (B7's hung bridge: under it, you bump your head)
   LADDERS.length = 0; (S.ladders || []).forEach(([face, wall]) => LADDERS.push({ face, wall, x: face - wall * 15, top: groundAt(face + wall * 20) ?? GROUND, bot: groundAt(face - wall * 30) ?? GROUND }));   // ladders: [the cliff face's x, its side]
   (S.poles || []).forEach(([x, top]) => LADDERS.push({ face: x, wall: 0, x, top, bot: groundAt(x) ?? GROUND, pole: true }));   // ladders up to a platform: [x, the platform's top] (the forest's bridge)
@@ -1771,8 +1826,8 @@ function feelSparks(px, py, n, dir) {                 // a burst at the hit, flu
 }
 function onHitConfirmed(attacker, e, A, hp, dir) {   // the moment a blow lands (A: { kind, boss, fin, w }): every effect on this same frame
   const w = A.w, boss = A.boss, kind = A.kind; let s;
-  if ((s = fxS(FEEL.hitstop))) { const H = FEEL.hitstop; hitstop = Math.max(hitstop, Math.min(H.maxFrames, (H.baseFrames * (1 + H.weightK * (w - 1)) + (boss ? H.bossFrames : 0)) * s * (moveBlow(kind) ? MOVE.styleNow().stop : 1)) / 60); }
-  e.jolt = (.05 + .045 * w) * Math.min(1.6, fxS(FEEL.hitstop)); e.joltAt = time;   // (it shudders while the picture's held)
+  if ((s = fxS(FEEL.hitstop))) { const H = FEEL.hitstop; hitstop = Math.max(hitstop, Math.min(H.maxFrames * (idea("pause") && moveBlow(kind) ? 2 : 1), (H.baseFrames * (1 + H.weightK * (w - 1)) + (boss ? H.bossFrames : 0)) * s * (moveBlow(kind) ? MOVE.styleNow().stop : 1) * (idea("pause") && moveBlow(kind) ? clamp((.55 + .7 * w * w) * (.65 + .45 * (e.wt || 1.4)), 1, 2.6) : 1)) / 60); }
+  e.jolt = (.05 + .045 * w) * (idea("pause") && moveBlow(kind) ? .6 + .9 * w : 1) * Math.min(1.6, fxS(FEEL.hitstop)); e.joltAt = time;   // (it shudders while the picture's held)
   if ((s = fxS(FEEL.screenShake)) && accShake) feelShake((FEEL.screenShake.baseAmplitude * (1 + FEEL.screenShake.weightK * (w - 1)) + (boss ? 2 : 0)) * s, dir);
   if ((s = fxS(FEEL.hitFlash)) && accFlash) { e.flashHard = time + FEEL.hitFlash.frames * (.75 + .25 * w) / 60; e.flashK = Math.min(1, s); }   // (game time: it holds through the freeze, then its frames)
   if ((s = fxS(FEEL.hitSparks))) { if (kind !== "stomp") hitSpark(hp.x, hp.y, w * Math.min(s, 2)); feelSparks(hp.x, hp.y, Math.round(FEEL.hitSparks.particleCount * Math.min(s, 2.5) * (.6 + .4 * w)), FEEL.hitSparks.directional && kind !== "stomp" ? dir : 0); }
@@ -2006,6 +2061,7 @@ const HM_TW = { camila: [-Math.PI / 2, 0] };        // (each hand's turn about i
 const HM_DOWN = new THREE.Vector3(0, -1, 0), HM_UP = new THREE.Vector3(0, 1, 0), HM_Z = new THREE.Vector3(0, 0, 1), HM_X = new THREE.Vector3(1, 0, 0), HM_Q = new THREE.Quaternion(), HM_V = new THREE.Vector3();
 const hmBodyQ = (o, body) => { const q = new THREE.Quaternion(); for (let x = o; x && x !== body; x = x.parent) q.premultiply(x.quaternion); return q; };   // (a part's turn in the body's own space, from this frame's)
 const HM_TOE = .6;                                   // (on the ground, the model's toe points down no more than this, radians: about 35 degrees, on the ball of the foot. Starky, 2026-11-18: her right foot "bent back at idle"; her own back foot at rest is held up behind her, toe straight down, which her round code boot hides)
+const hmFist = (r, h, v) => { const g = r.hm && r.hm.gi; return h.localToWorld(!r.hm ? v.set(0, -.07, 0) : g && h === r.hm.B.handL ? v.copy(g.ball) : v.set(0, .076, 0)); };   // (the middle of that fist: one of hmHands. Her swing trails and her shot come from it. A model's hand bone runs down the hand, the code-built one's up it)
 const hmHands = r => r.hm ? [r.hm.B.handL, r.hm.B.handR] : r.hands;   // (the hands drawn: the model's wrists for a hero made as a model, else her own; [0] her left, [1] her right, as r.hands. For what must touch them: the zip line's handle, fruit, a boost)
 const hmAim = dir => new THREE.Quaternion().setFromUnitVectors(HM_DOWN, dir.clone().normalize());   // (the turn from hanging straight down to along dir)
 const HM_HG = { x: new THREE.Vector3(), y: new THREE.Vector3(), z: new THREE.Vector3(), m: new THREE.Matrix4() };
@@ -2296,6 +2352,62 @@ function roamDrag(p, r, dt) {
   if (hard && Math.random() < .5) sparks(x, y, 1); else dust(x, y, 1, -(p.face || 1));
   if (FEEL.roam.marks > 0) roamScrape(p, RD_V.x, RD_V.z, fl, hard);              // (the picks: the groove it leaves)
 }
+// ══ HER CLOTHES, TOES AND FACE (Starky, 2026-12-22, on the review of the models against the new movement: "for the changes, do all of them. Also, can we add
+// expressions that change as they get hurt or attack?"). The models since that day have a toe joint, skirts on eight bones round her, Rose's bells on a bone each and
+// a face that moves (morph targets blink, fierce, shout, hurt: scripts/faces.py EXPR); an older model without them is left as it was. ?stiff: all of it still
+const HM_SOFT = { on: !/[?&]stiff(&|$)/.test(location.search), skirt: { R: .1, gap: .055, w: 17, z: .42, drag: .034, fall: .022, spin: .035, max: 1.65, min: -.14 }, cuff: { w: 15, z: .45, g: .3, drag: .05, max: .36 }, toe: 1.25, gaze: [.3, .42],
+  face: { hold: .5, calm: .4 } };   // (skirt: R how thick a thigh it's kept clear of, in the model's units; w, z its spring; drag / fall / spin how far it trails her running, lifts as she drops, flares as she turns; max / min radians out and in. cuff: the bell's droop, drag and most it may lean, so her hand stays inside it. toe: the most it bends. gaze: her head tipped down in a blow no further than the first, eased over the second. face: seconds a wince is held at least, and a fierce look takes to go)
+function hmSoftSetup(M) {                             // (what this model has, each worked out once from its rest pose, in her body's space)
+  const k = M.hold.scale.x, R = n => M.rest.get(M.B[n]), X = { k, skirt: [], cuff: [], toe: [], face: [] };
+  const hq = R("hips").q, hi = hq.clone().invert();
+  for (let i = 0; M.B["skirt" + i]; i++) { const b = M.B["skirt" + i], q = R("skirt" + i), d = HM_UP.clone().applyQuaternion(q.q), o = q.p.clone().sub(R("hips").p).setY(0).normalize();
+    o.addScaledVector(d, -o.dot(d)).normalize(); const ax = d.clone().cross(o).normalize(); X.skirt.push({ b, p: q.p, d, o, t: d.clone().cross(o), ax: ax.applyQuaternion(q.q.clone().invert()), lq: q.lq, a: 0, v: 0 }); }   // (d: down it, o: outward, ax: the hinge that swings it out, in its own frame)
+  ["L", "R"].forEach(s => { if (M.B["cuff" + s]) X.cuff.push({ b: M.B["cuff" + s], lq: R("cuff" + s).lq, u: null, v: new THREE.Vector3() });
+    if (M.B["toe" + s]) { const q = R("toe" + s); X.toe.push({ b: M.B["toe" + s], f: M.B["foot" + s], fi: R("foot" + s).q.clone().invert(), lq: q.lq, h: q.p.y, ax: HM_WZ.clone().applyQuaternion(q.q.clone().invert()), a: 0 }); } });
+  M.hold.traverse(o => { if (o.isMesh && o.morphTargetDictionary && o.morphTargetDictionary.blink !== undefined) X.face.push(o); });
+  X.th = ["L", "R"].map(s => ({ b: M.B["thigh" + s], p: R("thigh" + s).p, len: R("thigh" + s).p.distanceTo(R("shin" + s).p) })); X.hq = hq; X.hi = hi; return X;
+}
+const HS_A = new THREE.Vector3(), HS_B = new THREE.Vector3(), HS_C = new THREE.Vector3(), HS_Q = new THREE.Quaternion(), HS_R = new THREE.Quaternion();
+function hmGaze(p, r, M, W, dt) {                     // (in a blow her eyes stay on what she's hitting: her head tips down with her body only so far, so her hair can't fall over her face)
+  if (!HM_SOFT.on) return; const q = W.get(M.B.head), S = r.hmGz || (r.hmGz = { k: 0 }), on = p.atkT >= 0 && !(Math.abs(p.rot || 0) > .3 || Math.abs((p.out || {}).flip || 0) > .3) ? 1 : 0; if (dt > 0) S.k += (on - S.k) * (1 - Math.exp(-dt / (on ? .03 : .12))); if (!q || S.k < .01) return;
+  const f = HS_A.set(1, 0, 0).applyQuaternion(HS_Q.copy(q).multiply(HS_R.copy(M.rest.get(M.B.head).q).invert())), dn = Math.asin(clamp(-f.y, -1, 1)), [a, b] = HM_SOFT.gaze; if (dn <= a) return;
+  const to = a + b * (1 - Math.exp(-(dn - a) / b)) * .5; hmPitch(W, M.B.head, (to - dn) * S.k);
+}
+function hmSoft(p, r, M, dt) {                        // each frame, after her bones are turned and her hair has swung
+  if (!HM_SOFT.on) return; const X = M.soft || (M.soft = hmSoftSetup(M)), C = HM_SOFT; hmMien(p, r, X, dt); if (!X.skirt.length && !X.toe.length && !X.cuff.length) return;
+  const Z = r.hmSf || (r.hmSf = { P: null, vel: new THREE.Vector3(), yaw: null, yv: 0 }), bodyQ = r.body.getWorldQuaternion(new THREE.Quaternion()), P = M.B.hips.getWorldPosition(new THREE.Vector3()), h = Math.min(dt || 0, .05);
+  if (h > 0) { if (!Z.P || Z.P.distanceTo(P) > 2) { Z.P = P.clone(); Z.vel.set(0, 0, 0); } HS_A.subVectors(P, Z.P).divideScalar(h); Z.vel.lerp(HS_A, 1 - Math.exp(-h / .05)); Z.P.copy(P);   // (how fast she's going, from where her hips are: a jump across the room counts for nothing)
+    const f = HS_A.set(1, 0, 0).applyQuaternion(bodyQ), y = Math.atan2(-f.z, f.x), dy = Z.yaw === null ? 0 : Math.atan2(Math.sin(y - Z.yaw), Math.cos(y - Z.yaw)); Z.yaw = y; Z.yv += (clamp(dy / h, -16, 16) - Z.yv) * (1 - Math.exp(-h / .05)); }
+  const n = h > 0 ? Math.ceil(h * 120) : 0, hs = n ? h / n : 0;
+  if (X.skirt.length) {                               // the skirt: each panel out as far as a thigh behind it needs, and trailing on a spring
+    const c = C.skirt, k = X.k, R = c.R * k, gap = c.gap * k, vb = HS_B.copy(Z.vel).applyQuaternion(HS_Q.copy(bodyQ).multiply(HS_R.copy(X.hi)).invert()), hipsW = M.B.hips.getWorldQuaternion(new THREE.Quaternion()).multiply(X.hi);
+    vb.copy(Z.vel).applyQuaternion(hipsW.clone().invert());
+    const T = X.th.map(t => { const d = HM_UP.clone().applyQuaternion(t.b.quaternion).applyQuaternion(X.hq); return [0, .25, .45, .65, .85, 1].map(u => t.p.clone().addScaledVector(d, t.len * u)); });   // (each thigh as points down it, in her hips' own space)
+    X.skirt.forEach(s => { let need = c.min; for (const pts of T) for (const q of pts) { const e = HS_A.subVectors(q, s.p), u = e.dot(s.o), w = Math.max(0, Math.abs(e.dot(s.t)) - gap), y = e.dot(s.d); if (w >= R) continue; const re = Math.sqrt(R * R - w * w), D = Math.hypot(u, y); if (u + re < 0 || D < 1e-4) continue; const a = Math.atan2(u, y) + Math.asin(Math.min(1, re / Math.max(D, re))); if (y > -.3 * R) need = Math.max(need, Math.min(a, c.max)); }
+      s.need = need; });
+    X.skirt.forEach((s, i) => { const N = X.skirt.length, near = Math.max(X.skirt[(i + 1) % N].need, X.skirt[(i + N - 1) % N].need) * .45, need = Math.max(s.need, near);   // (cloth: a panel lifted takes its neighbours part of the way)
+      const free = clamp(-vb.dot(s.o) * c.drag + Math.max(0, -vb.y) * c.fall + Math.abs(Z.yv) * c.spin, c.min, .5), to = Math.max(free, need);
+      for (let j = 0; j < n; j++) { s.v += (c.w * c.w * (to - s.a) - 2 * c.z * c.w * s.v) * hs; s.a += s.v * hs; if (s.a < need) { s.a += (need - s.a) * (1 - Math.exp(-hs / .004)); s.v = Math.max(s.v, 0); } } if (!n && s.a < need) s.a = need; s.a = clamp(s.a, c.min - .1, c.max);
+      s.b.quaternion.copy(s.lq).multiply(HS_Q.setFromAxisAngle(s.ax, s.a)); });
+  }
+  X.cuff.forEach(s => { const c = C.cuff, b = s.b; b.quaternion.copy(s.lq); b.updateWorldMatrix(true, false); const f = HM_UP.clone().applyQuaternion(b.getWorldQuaternion(HS_Q)), to = HS_A.copy(f).addScaledVector(Z.vel, -c.drag); to.y -= c.g; to.normalize();   // (Rose's bells: hanging a little, trailing what her arm does)
+    if (!s.u) s.u = to.clone(); if (h > 0) { const at = b.getWorldPosition(HS_C); if (s.at && s.at.distanceTo(at) < 2) s.u.addScaledVector(HS_B.subVectors(at, s.at).addScaledVector(Z.vel, -h), -1.6); (s.at || (s.at = new THREE.Vector3())).copy(at); }
+    for (let j = 0; j < n; j++) { s.v.addScaledVector(HS_B.subVectors(to, s.u), c.w * c.w * hs).multiplyScalar(Math.exp(-2 * c.z * c.w * hs)); s.u.addScaledVector(s.v, hs); }
+    s.u.normalize(); const an = f.angleTo(s.u); if (an > c.max) { s.u.lerpVectors(f, s.u, c.max / an).normalize(); s.v.multiplyScalar(.7); }
+    const pw = b.parent.getWorldQuaternion(new THREE.Quaternion()); b.quaternion.copy(pw.invert().multiply(HS_R.setFromUnitVectors(f, s.u)).multiply(b.getWorldQuaternion(HS_Q))); });
+  if (X.toe.length) { const inv = bodyQ.clone().invert(), fy = Y(p.y);   // the toes: flat on the ground while the heel's up, so she pushes off the ball of her foot
+    X.toe.forEach(s => { const q = s.f.getWorldQuaternion(new THREE.Quaternion()).premultiply(inv).multiply(s.fi), f = HS_A.set(1, 0, 0).applyQuaternion(q), up = HS_B.set(0, 1, 0).applyQuaternion(q), dn = Math.atan2(-f.y, up.y), lift = s.b.getWorldPosition(HS_C).y - fy - s.h;
+      const near = p.onGround && !p.swim && !p.climb ? 1 - clamp((lift - .04) / .2, 0, 1) : 0, to = clamp(dn, -.25, C.toe) * near; s.a = dt > 0 ? s.a + (to - s.a) * (1 - Math.exp(-dt / .025)) : to; s.b.quaternion.copy(s.lq).multiply(HS_Q.setFromAxisAngle(s.ax, s.a)); }); }
+}
+function hmMien(p, r, X, dt) {                        // her face: set in a blow, a shout as a big one lands, eyes shut in a wince when she's hit, and a blink now and then
+  if (!X.face.length) return; const F = r.hmFc || (r.hmFc = { t: 0, blink: 2.2, n: 0, fierce: 0, shout: 0, hurt: 0, hold: 0, last: 0 }), C = HM_SOFT.face, S = p.atkT >= 0 && p.atkKind ? KIT.STRIKES[p.atkKind] : null, h = Math.min(dt || 0, .1); F.t += h;
+  if (((p.hurtT || 0) > F.last + .01) || p.dead) F.hold = C.hold; F.last = p.hurtT || 0; F.hold = Math.max(0, F.hold - h); const hurt = F.hold > 0 || (p.hurtT || 0) > .05 || p.dead ? 1 : 0;
+  let shout = 0; if (S && S.hits && S.hits.length) { const a = S.hits[0].t0, b = S.hits[S.hits.length - 1].t1 ?? a + .1, L = p.chain && p.chain.list, big = p.solo || p.combo || (L && p.atkIdx === L.length - 1) || (S.dur || 0) >= .6 || /smash|cleave|hay|upper|slam/.test((S.hits[S.hits.length - 1].kind || "") + p.atkKind); shout = big && p.atkT > a - .07 && p.atkT < b + .14 ? 1 : 0; }
+  const ease = (k, to, up, dn) => { F[k] += (to - F[k]) * (h > 0 ? 1 - Math.exp(-h / (to > F[k] ? up : dn)) : 0); if (F[k] < .004) F[k] = 0; }; ease("hurt", hurt, .022, .09); ease("shout", hurt ? 0 : shout, .025, .07); ease("fierce", hurt || shout ? 0 : S ? 1 : 0, .035, S || shout ? .05 : C.calm * .5);
+  if (F.t > F.blink + .15) { F.n++; const q = Math.sin(F.n * 127.1 + (r.id === "camila" ? 3.7 : 1.3)) * 43758.5453; F.blink = F.t + ((F.n % 5) === 3 ? .12 : 2.1 + 3.2 * (q - Math.floor(q))); }   // (every two to five seconds, and now and then a double; never from the game's own random numbers)
+  const u = (F.t - F.blink) / .15, blink = u > 0 && u < 1 && F.fierce + F.shout + F.hurt < .15 ? Math.min(1, 2.6 * Math.min(u, (1 - u) * .8)) : 0, K = Math.max(1, F.hurt + F.shout + F.fierce);
+  X.face.forEach(o => { const D = o.morphTargetDictionary, I = o.morphTargetInfluences; I[D.blink] = blink; I[D.fierce] = F.fierce / K; I[D.shout] = F.shout / K; I[D.hurt] = F.hurt / K; });
+}
 // ?coderig (game-feel brief, Step 0, 2026-11-21): the hidden code-built body shown in place of the model, as the heroes were before 11-20, to put the two side by side.
 // HM_CODE.on can be flipped while playing too (the test page does)
 const HM_CODE = { on: /[?&]coderig(&|$)/.test(location.search) };
@@ -2322,7 +2434,8 @@ function heroModelSync(p, r, dt = 0) {               // each frame, after her ow
     W.set(B["hand" + sd], (M.sw && pr && pr.kind === "sword" && pr.inner && i === propI ? hmBodyQ(pr.inner, r.body).multiply(M.sw.HQ).multiply(M.hang["hand" + sd].clone().invert()).multiply(HM_Q.setFromAxisAngle(HM_UP, -M.tw[i])) : pr && pr.fist && i === propI ? hmBodyQ(pr.fist, r.body) : r.hands[i].quaternion.clone()).multiply(HM_Q.setFromAxisAngle(HM_UP, M.tw[i])).multiply(M.hang["hand" + sd])); }   // (the gauntlet hand: its fist's turn and bend. tw: her hands hang palm forward, the model's palm in)
     hmLeg(r, W, i, sd, H, hipsQ, !!p.onGround);
   });
-  if (MOVE && mode === "play" && !hideout && !opening && !p.bus && !(rideS && rideS.road)) MOVE.pose(p, r, { M, W, H, dt, S: KIT.STRIKES[p.atkKind], big: big ? propI : -1, floorAt: p.plat ? null : x => { const y = groundAt(x / S); return y === null || Math.abs(y - p.y) > 26 ? 0 : (p.y - y) * S / (r.root.scale.x || 1); }, drop: p.onGround ? 0 : ((groundAt(p.x) ?? 9e3) - p.y) * S });   // (the MOVE LAB's layer over the pose: you and whoever's out with you, in play)
+  if (MOVE && mode === "play" && !hideout && !opening && !p.bus && !(rideS && rideS.road)) MOVE.pose(p, r, { M, W, H, dt, fight: idea("idle") && (time - (p.fightT ?? -99) < 4 || (p === player && foeNear(p))), S: KIT.STRIKES[p.atkKind], big: big ? propI : -1, floorAt: p.plat ? null : x => { const y = groundAt(x / S); return y === null || Math.abs(y - p.y) > 26 ? 0 : (p.y - y) * S / (r.root.scale.x || 1); }, drop: p.onGround ? 0 : ((groundAt(p.x) ?? 9e3) - p.y) * S });   // (the MOVE LAB's layer over the pose: you and whoever's out with you, in play)
+  hmGaze(p, r, M, W, dt);
   const open = !!(pr && pr.open && (p.palm || 0) > .5), out = new Map();   // (her gauntlet fist: shut, but for the open palm)
   M.list.forEach(b => {                              // (parents first: each bone's own turn is its parent's undone, then the one wanted)
     const R0 = M.rest.get(b), parQ = b === M.top ? M.topQ : out.get(b.parent); let q = W.get(b);
@@ -2335,6 +2448,7 @@ function heroModelSync(p, r, dt = 0) {               // each frame, after her ow
   hmSquash(M, WZ && p.mv ? { sx: 1 + (WZ.sx - 1) * .25, sy: 1 + (WZ.sy - 1) * .25, sz: 1 + (WZ.sz - 1) * .25 } : WZ);   // (MOVE: her joints take the weight, only a little of the squash kept)
                                                      // (WEIGHT: the whole figure squashed or stretched about her feet)
   hmSpring(M, r, dt);
+  hmSoft(p, r, M, dt);
   hmLife(p, r, dt);
   hmSwordSync(p, r, M, dt);
   if (p === player) roamDrag(p, r, dt);              // (ROAM: a grown weapon scraping the ground as she runs)
@@ -2359,7 +2473,7 @@ function hmGiantSetup(M) {                           // (a big-arm model: its ar
   const ball = M.hold.getObjectByName("colhandL"); if (!ball || !B.forearmL || !B.handL || !B.upperarmL) return;
   const Ru = new THREE.Quaternion().setFromAxisAngle(V3(1, 0, 0), HM_GIANT.up[1] * D2R).multiply(new THREE.Quaternion().setFromAxisAngle(V3(0, 0, -1), HM_GIANT.up[0] * D2R));   // (Blender's turns, about its y then its x: in the glTF its y is -z)
   const fa = Ru.clone().multiply(rq("forearmL")), Rr = new THREE.Quaternion().setFromAxisAngle(HM_UP.clone().applyQuaternion(fa), HM_GIANT.roll);
-  M.gi = { l1: P("forearmL").distanceTo(P("upperarmL")), l2: P("handL").distanceTo(P("forearmL")), bc: ball.position.clone().multiplyScalar(k), br: ball.scale.x * k,   // (bc, br: the fist's ball on the hand, in her body's units)
+  M.gi = { l1: P("forearmL").distanceTo(P("upperarmL")), l2: P("handL").distanceTo(P("forearmL")), bc: ball.position.clone().multiplyScalar(k), br: ball.scale.x * k, ball: ball.position.clone(),   // (ball: on the hand bone itself; bc, br: the fist's ball on the hand, in her body's units)
     up: Ru.clone().multiply(rq("upperarmL")), fo: Rr.clone().multiply(fa), hd: Rr.clone().multiply(Ru).multiply(rq("handL")), bx: V3(1, 0, 0),   // (up, fo, hd: standing, before the elbow's bend, about bx)
     relI: rq("handL").clone().invert().multiply(rq("forearmL")), pl: new THREE.Vector3(0, -1, 0).applyQuaternion(rq("handL").clone().invert()) };   // (relI: the forearm from the hand as made; pl: the palm's way in the hand's own space, down in the T)
 }
@@ -2422,11 +2536,10 @@ function hmLife(p, r, dt) {                            // each frame, after her 
     if (P.key !== key) { P.key = key; P.mat.color.set(col).lerp(HM_LIFE.white, 1 - lit / H.length); }   // (lost: gone white, as hers go. Half a split one lost: half way to white, till the model has its rings split in two)
     const e = Math.max(...H.map(m => m.material.emissive.r)); P.mat.userData.glowE = [e, e, e]; P.mat.emissive.setRGB(e, e, e);   // (the shine running ring to ring every 2.8 s, the same)
   });
-  if (pr.glow) { const hold = M.hold, inv = HM_LIFE.m4;   // (the glow's soft halo round her cuff and fist: copies of the game's own, where her own gauntlet has them, lit and faded by the game)
-    if (M.haloPr !== pr) { (M.halo || []).forEach(h => hold.remove(h)); M.haloPr = pr; M.halo = pr.glow.map(m => { const h = m.clone(); h.matrixAutoUpdate = false; h.visible = false; hold.add(h); return h; }); }
-    hold.updateWorldMatrix(true, false); inv.copy(hold.matrixWorld).invert();
-    pr.glow.forEach((m, i) => { const h = M.halo[i]; let o = m, vis = m.visible; while (vis && o.parent && o.parent !== r.body) { o = o.parent; vis = o.parent !== r.body ? o.visible : o === pr.group ? !(r.giant && r.giant.on) : M.vis0.get(o) ?? true; }   // (seen only where hers would be: not with her grown arm out, when the game hides her gauntlet. Its own flag is the test's hiding by now)
-      h.visible = vis; if (vis) { m.updateWorldMatrix(true, false); h.matrix.multiplyMatrices(inv, m.matrixWorld); h.matrixWorldNeedsUpdate = true; } }); }
+  if (pr.glow) { const sd = r.spec.outfit.prop.side === "left" ? "L" : "R", H = M.B["hand" + sd], F = M.B["forearm" + sd];   // (the glow's soft halo round her cuff and fist: shells of their own on the model's forearm and hand, so they go wherever her arm does, lit and faded by the game)
+    if (M.haloPr !== pr) { (M.halo || []).forEach(h => h.parent && h.parent.remove(h)); M.haloPr = pr; const V2 = THREE.Vector2, cuff = d => new THREE.LatheGeometry([[.098, .322], [.096, .216], [.13, .2], [.134, .03]].map(([a, b]) => new V2(a + d, b)), 28), ball = k => new THREE.SphereGeometry(1, 20, 14).scale(.108 + k, .096 + k, .078 + k).translate(0, .086, 0);   // (Starky, 2026-12-22: "camila's weapon light isn't lining up": they were put where the code-built gauntlet's were, which the model's arm no longer follows. Sizes measured off the model's cuff and glove)
+      M.halo = pr.glow.map((m, q) => { const h = new THREE.Mesh([() => cuff(.012), () => cuff(.04), () => ball(.026), () => ball(.062)][q](), m.material); h.userData.halo = true; h.renderOrder = m.renderOrder; h.visible = false; (q < 2 ? F : H).add(h); return h; }); }
+    const out = !(r.giant && r.giant.on); pr.glow.forEach((m, q) => { M.halo[q].visible = out && m.visible; }); }   // (not with her grown arm out: its gold and orb glow instead)
   if (M.spkPr !== pr) { (M.spk || []).forEach(S => { if (S.h.parent) S.h.parent.remove(S.h); }); M.spkPr = pr; M.spk = hmSpikes(M, r, pr); }
   if (HM_LIFE.spikes) { const n = p.wTeeth ?? (p.power || 0), pg = p.powG || 0, h = Math.min(dt || 0, .1), T = r.hmSpS || (r.hmSpS = HM_LIFE.A.map(() => ({ x: 0, v: 0 })));   // (shown for a look: as the sword's teeth go, each popping out as they do)
     T.forEach((s, i) => { const want = i < 3 ? (i < n ? 1 : 0) : pg > (i - 3) * 2 ? (pg >= (i - 3) * 2 + 2 ? 1 : .55) : 0;
@@ -2534,22 +2647,44 @@ function hmFace(r, M) {                                // (her face's middle and
   const sc = box.getSize(new V()), sm = mb.getSize(new V()), local = (o, p) => o.worldToLocal(p.clone());
   return { c: local(r.head, box.getCenter(new V())), m: local(hb, mb.getCenter(new V())), s: (sm.y / sc.y + Math.max(sm.x, sm.z) / Math.max(sc.x, sc.z)) / 2 };   // (each middle in its own head's space, so it goes with it)
 }
+// what she wears on her head, fitted to the model's own head (Starky, 2026-12-22, "do all of them": the masks sank into her face, the headphones and the flower stood off
+// her hair). Glasses and masks are built again on the model's face: its eyes, its skin. The rest go by what's here: moved (forward, up, out to her right) and stretched
+const HM_WEAR = { on: !/[?&]stiff(&|$)/.test(location.search), rose: { phones: { o: [0, -.015, 0], s: [1, .9, .95] }, maga: { o: [.02, .09, -.05] }, hat: { o: [.015, -.05, 0], s: [1.05, 1.03, 1.03] } },
+  camila: { phones: { o: [0, 0, 0], s: [1.05, 1, 1.09] }, maga: { o: [0, 0, -.02] }, hat: { o: [.07, .03, 0], s: [1.25, 1.14, 1.12] } } };
+function hmFaceFit(M) {                               // (as gearFace, off the model: where her eyes are and her skin anywhere across her face, in her body's space as she was built)
+  if (M.faceFit !== undefined) return M.faceFit; M.faceFit = null; const hb = M.B.head, q = M.rest.get(hb), A = new THREE.Matrix4().compose(q.p, q.q, M.hold.scale), T = new THREE.Matrix4(), v = new THREE.Vector3();
+  const tris = names => { const out = []; names.forEach(k => (M.part[k] ? M.part[k].meshes : []).forEach(o => { const sk = o.skeleton, bi = sk ? sk.bones.indexOf(hb) : -1; if (bi < 0) return; const g = o.geometry, P = g.attributes.position, SI = g.attributes.skinIndex, SW = g.attributes.skinWeight, I = g.index;
+    T.copy(A).multiply(sk.boneInverses[bi]).multiply(o.bindMatrix); const own = i => { let w = 0; for (let j = 0; j < 4; j++) if (SI.getComponent(i, j) === bi) w += SW.getComponent(i, j); return w > .5; };
+    for (let t = 0, n = I ? I.count : P.count; t < n; t += 3) { const a = [0, 1, 2].map(j => I ? I.getX(t + j) : t + j); if (a.every(own)) a.forEach(i => { v.fromBufferAttribute(P, i).applyMatrix4(T); out.push(v.x, v.y, v.z); }); } })); return out; };
+  const mesh = a => { const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(a, 3)); return new THREE.Mesh(g, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })); };
+  const iris = tris(["iris"]), sk = tris(["skin"]), hr = tris(["hair"]); if (!iris.length || !sk.length) return null; const skin = mesh(sk), hair = mesh(hr), rc = new THREE.Raycaster(), eyes = [-1, 1].map(s => { const b = new THREE.Box3(); for (let i = 0; i < iris.length; i += 3) if (iris[i + 2] * s > 0) b.expandByPoint(v.set(iris[i], iris[i + 1], iris[i + 2])); return b; });
+  if (eyes.some(b => b.isEmpty())) return null; const c = eyes.map(b => b.getCenter(new THREE.Vector3())), z = eyes.map(b => b.getSize(new THREE.Vector3()));
+  const cast = (m, x, y, zz, d) => { rc.set(v.set(x, y, zz), d); const h = rc.intersectObject(m, false)[0]; return h ? { p: h.point.clone(), n: h.face.normal.clone() } : null; }, back = new THREE.Vector3(-1, 0, 0), top = Math.max(...eyes.map(b => b.max.x));
+  const surf = (y, zz) => { const s = cast(skin, top + 1, y, zz, back); if (!s) return null; if (s.n.x < 0) s.n.negate(); const h = hr.length ? cast(hair, top + 1, y, zz, back) : null; if (h && h.p.x > s.p.x - .02) s.p.addScaledVector(s.n, -.05); return s; };   // (under her hair: tucked in beneath it)
+  const E = { y: (c[0].y + c[1].y) / 2, z: (Math.abs(c[0].z) + Math.abs(c[1].z)) / 2, x: top, w: (z[0].z + z[1].z) / 2, h: (z[0].y + z[1].y) / 2, surf }, sd = cast(skin, q.p.x, E.y, 2, new THREE.Vector3(0, 0, -1)), mid = surf(E.y + .02, 0); E.side = sd ? Math.abs(sd.p.z) : E.z * 2.1; E.mid = mid ? mid.p.x : top;
+  return (M.faceFit = { E, inv: A.invert() });
+}
 function hmGear(p, r, M) {                             // each frame, after her bones: the copies made when what she wears changes, then each put where hers is, on the model
   const G = r.__gear, key = r.__gearKey || "", X = HM_GEAR, hold = M.hold;
   if (M.gearKey !== key || M.gearG !== G) { (M.gear || []).forEach(c => { if (c.o.parent) c.o.parent.remove(c.o); }); M.gear = []; M.gearKey = key; M.gearG = G; M.face = null;
     let wear = {}; try { wear = JSON.parse(key) || {}; } catch (e) { }
     const cos = !!(wear.body && typeof COSTUME !== "undefined" && COSTUME[wear.body]), pr = r.prop;
     if (G && !cos) G.nodes.forEach(n => { const par = n.parent, hi = r.hands.indexOf(par), kind = par === r.head ? "head" : hi >= 0 ? "hand" : pr && par === pr.inner ? "sword" : pr && par === pr.group ? "prop" : null;
-      if (!kind || (kind === "sword" && !M.sw)) return; const o = n.clone(); o.matrixAutoUpdate = false; o.visible = false; (kind === "sword" ? M.sw.bone : hold).add(o); M.gear.push({ o, n, kind, hi }); }); }
+      if (!kind || (kind === "sword" && !M.sw)) return; const o = n.clone(); o.matrixAutoUpdate = false; o.visible = false; (kind === "sword" ? M.sw.bone : hold).add(o); M.gear.push({ o, n, kind, hi, fit: kind === "head" && HM_WEAR.on ? n.userData.wear : null }); });
+    if (HM_WEAR.on && !cos && wear.head) { const c = M.gear.find(c => c.fit === "face"), F = c && hmFaceFit(M); if (F) { const o = wear.head.startsWith("mask") ? buildMask(F.E, wear.head) : buildShades(F.E, wear.head); o.matrixAutoUpdate = false; hold.remove(c.o); hold.add(o); c.o = o; c.inv = F.inv;   // (glasses, a mask: built on the model's own face)
+      o.traverse(q => { if (q.isMesh && !(q.material instanceof THREE.MeshBasicMaterial)) { G.mats.push(q.material); if (r.mats) r.mats.push(q.material); } }); shadeHulls(o); } } }
   if (!M.gear.length) return;
   hold.updateWorldMatrix(true, false); const inv = X.m2.copy(hold.matrixWorld).invert();
   if (M.gear.some(c => c.kind === "head") && !M.face) M.face = hmFace(r, M) || { none: true };
-  M.gear.forEach(({ o, n, kind, hi }) => { let vis = n.visible; for (let q = n.parent; vis && q && q !== r.body; q = q.parent) if (q.parent !== r.body) vis = q.visible;   // (as hers is shown: a charm's own hanging, a part of it hidden)
+  M.gear.forEach(({ o, n, kind, hi, fit, inv: inv0 }) => { let vis = n.visible; for (let q = n.parent; vis && q && q !== r.body; q = q.parent) if (q.parent !== r.body) vis = q.visible;   // (as hers is shown: a charm's own hanging, a part of it hidden)
     o.visible = vis; if (!vis) return; n.updateWorldMatrix(true, false);
     if (kind === "sword") { const S = M.sw; n.updateMatrix(); o.matrix.makeTranslation(S.O.x, S.O.y, S.O.z).multiply(X.m.makeRotationFromQuaternion(S.Fq)).multiply(new THREE.Matrix4().makeScale(S.rho.x, S.rho.y, S.rho.z)).multiply(n.matrix); }   // (on the model's sword, as on hers)
+    else if (fit === "face" && inv0) { M.B.head.updateWorldMatrix(true, false); o.matrix.multiplyMatrices(inv, X.m.multiplyMatrices(M.B.head.matrixWorld, inv0)); }
     else { const W = X.m.copy(n.matrixWorld);
       if (kind === "head" && !M.face.none) { const F = M.face, cc = r.head.localToWorld(X.c.copy(F.c)), cm = M.B.head.localToWorld(X.v.copy(F.m));   // (from round her face to round the model's: its middle, its size)
-        W.premultiply(new THREE.Matrix4().makeTranslation(-cc.x, -cc.y, -cc.z)).premultiply(new THREE.Matrix4().makeScale(F.s, F.s, F.s)).premultiply(new THREE.Matrix4().makeTranslation(cm.x, cm.y, cm.z)); }
+        W.premultiply(new THREE.Matrix4().makeTranslation(-cc.x, -cc.y, -cc.z)).premultiply(new THREE.Matrix4().makeScale(F.s, F.s, F.s));
+        const f = fit && (HM_WEAR[r.id] || {})[fit]; if (f) { const Q = r.head.getWorldQuaternion(new THREE.Quaternion()), side = f.pair && n.position.z < 0 ? -1 : 1; W.premultiply(new THREE.Matrix4().makeRotationFromQuaternion(Q.clone().invert())).premultiply(new THREE.Matrix4().makeScale(...(f.s || [1, 1, 1]))).premultiply(new THREE.Matrix4().makeTranslation(f.o[0], f.o[1], f.o[2] * side)).premultiply(new THREE.Matrix4().makeRotationFromQuaternion(Q)); }
+        W.premultiply(new THREE.Matrix4().makeTranslation(cm.x, cm.y, cm.z)); }
       else if (kind === "hand") { const b = M.B["hand" + (hi ? "R" : "L")]; b.updateWorldMatrix(true, false); const cc = r.hands[hi].getWorldPosition(X.c), cm = b.getWorldPosition(X.v); W.premultiply(new THREE.Matrix4().makeTranslation(cm.x - cc.x, cm.y - cc.y, cm.z - cc.z)); }   // (at the model's wrist)
       o.matrix.multiplyMatrices(inv, W); }
     o.matrixWorldNeedsUpdate = true; });
@@ -4080,11 +4215,15 @@ function buildWaves(k = 0, seed = k) {
   const foamBits = [];
   spans.forEach(([a, b]) => {
     const w = (b - a) * S, pieces = []; let pa = a;                                       // one piece of land per step (or slope) in the ground
-    [...new Set(PROFILE.map(q => q[0]))].forEach(sx => { if (sx > a && sx < b) { pieces.push([pa, sx]); pa = sx; } }); pieces.push([pa, b]);
+    groundXs(ST).forEach(sx => { if (sx > a && sx < b) { pieces.push([pa, sx]); pa = sx; } }); pieces.push([pa, b]);
+    const joined = groundRuns(pieces, x => lookOf(x - 1) || lookOf(x + 1)).filter(r => r[2]);   // (a slope and the flats either side of it: one piece, no line where they meet)
+    joined.forEach(([ra, rb]) => { const P = groundPts(ra, rb);
+      scene.add(new THREE.Mesh(groundSlab(P, -3.42, 3.42, -.22, 0, bot, true), rockM)); scene.add(mk(groundSlab(P, -3.5, 3.5, 0, -.5), null, { mat: mSand, ol: 0 })); scene.add(mk(groundSlab(P, 2.965, 3.58, .005, -.5), null, { mat: mWet, ol: 0 })); });
     pieces.forEach(([pa, pb]) => {
       const pw = (pb - pa) * S, cx = X((pa + pb) / 2), ya = Y(groundAt(pa + .5) ?? GROUND), yb = Y(groundAt(pb - .5) ?? GROUND);
       if (lookOf((pa + pb) / 2)) { woodJobs.push([lookOf((pa + pb) / 2), pa, pb, ya]); return; }   // (drawn below, once the lanterns are set up)
-      if (Math.abs(ya - yb) < .02) {                                                      // flat
+      if (joined.some(([ra, rb]) => pa >= ra && pb <= rb)) { }                            // (drawn whole, above)
+      else if (Math.abs(ya - yb) < .02) {                                                 // flat
         const ty = ya;
         scene.add(at(mk(new THREE.BoxGeometry(pw, .32, 7), null, { mat: mSand, ol: 0 }), cx, ty - .16, 0));
         scene.add(at(new THREE.Mesh(new THREE.BoxGeometry(pw - .02, ty - .3 - bot, 7.1), rockM), cx, (ty - .3 + bot) / 2, 0));   // the rock, all the way down to the sea
@@ -5884,11 +6023,11 @@ function buildSet(s) {
         for (let i = 0; i < w * .6; i++) { const pad = mk(new THREE.CircleGeometry(R(.25, .5), 9, .3, TAU - .6).rotateX(-Math.PI / 2), null, { mat: mL, ol: .01 }); pad.rotation.y = R(0, TAU); at(pad, R(xa + .3, xb - .3), wy + .02, R(-3, 3.2)); g.add(pad); }
         [xa, xb].forEach(ex => { for (let i = 0; i < 9; i++) { const h = R(.8, 1.8), r = mk(new THREE.CylinderGeometry(.03, .04, h, 4), null, { mat: mR, ol: .01 }); r.rotation.z = R(-.15, .15); at(r, ex + R(-.35, .35), wy + h / 2, R(-3, 3.4)); g.add(r); } }); } }
     if (P.k === "pool") {                           // the cove's water, to the left: the surface over the sand, and its front just in front of you (in it to your waist)
-      const G = st.ground, xs = X(G[1][0]), xe = X(G[2][0]), bed = Y(GROUND + G[1][1]), sy = Y(P.y), xr = xe - (xe - xs) * (sy / bed), x0 = X(P.x0), w = xr - x0, cx = (x0 + xr) / 2;   // (xr: where the bank meets it)
+      const G = st.ground, xs = X(G[1][0]), xe = X(G[2][0]), bed = Y(GROUND + G[1][1]), sy = Y(P.y), xr = (() => { if (!SOFT_RAMPS) return xe - (xe - xs) * (sy / bed); let x = G[2][0] + RAMP_R; while (x > G[1][0] && Y(groundAt(x)) > sy) x--; return X(x); })(), x0 = X(P.x0), w = xr - x0, cx = (x0 + xr) / 2;   // (xr: where the bank meets it)
       g.add(at(new THREE.Mesh(new THREE.PlaneGeometry(w, 15).rotateX(-Math.PI / 2), toon("#2aa7b8")), cx, sy + .02, -2.4));
       g.add(at(new THREE.Mesh(new THREE.PlaneGeometry(w, .3).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#e8fbff", transparent: true, opacity: .35, depthWrite: false })), cx, sy + .03, 5.0));   // (a little foam along its front)
       const F = new THREE.Group(), fz = 1.1, sh = new THREE.Shape(); scene.add(F); F.name = "fg"; fg.push(F);
-      sh.moveTo(x0, sy); sh.lineTo(xr, sy); sh.lineTo(xs, bed); sh.lineTo(x0, bed);   // (down to the bed, along the bank's slope)
+      sh.moveTo(x0, sy); sh.lineTo(xr, sy); if (SOFT_RAMPS) PROFILE.filter(([x, dy]) => X(x) < xr && X(x) > x0 && Y(GROUND + dy) < sy).reverse().forEach(([x, dy]) => sh.lineTo(X(x), Y(GROUND + dy))); else sh.lineTo(xs, bed); sh.lineTo(x0, bed);   // (down to the bed, along the bank's slope)
       F.add(at(new THREE.Mesh(new THREE.ShapeGeometry(sh), new THREE.MeshBasicMaterial({ color: "#1f8fa6", transparent: true, opacity: .66, depthWrite: false })), 0, 0, fz));
       F.add(at(new THREE.Mesh(new THREE.PlaneGeometry(w, .07), new THREE.MeshBasicMaterial({ color: "#d9f6ff", transparent: true, opacity: .6, depthWrite: false })), cx, sy - .03, fz + .02));
       mergeLocal(F); F.traverse(o => o.layers.set(1)); }
@@ -7743,8 +7882,18 @@ Object.assign(KIT.STRIKES, {
 // slash on the opponent in front of her"): at a sprint, attack. The fists: up off the ground, flat out, fist first into them (run_lunge); a sword: up, and down onto
 // them blade first (run_drop); Tocsin his card dash. Aimed at the nearest thing ahead (runAttack)
 const RUN_ATK = { sword: "run_drop" }, runAtkOf = sp => sp.base === "cat" ? "carddash" : RUN_ATK[sp.move.set] || "run_lunge";
-const RUN_STAG = { kinds: new Set(["run_lunge", "run_drop", "carddash"]), T: 1.3 };   // (a small or medium berry it lands on: knocked off balance, dizzy a moment, for you and your team to get going on. The user, 2026-11-05 "the running attack the player does should knock small and medium berries off balaannce so the player and their allies could get a start on hitting them")
+const RUN_STAG = { kinds: new Set(["run_lunge", "run_drop", "carddash", "run_slide", "run_plant"]), T: 1.3 };   // (a small or medium berry it lands on: knocked off balance, dizzy a moment, for you and your team to get going on. The user, 2026-11-05 "the running attack the player does should knock small and medium berries off balaannce so the player and their allies could get a start on hitting them")
+const RUN_IN = { camila: "run_plant" };   // (the RUN-IN idea, 2026-12-22: Camila plants a foot and turns her speed into the punch. Rose had a slide on one knee, run_slide, in place of her leap for a few hours: the leap's one of the two attacks Starky likes best, so it's hers again)
 Object.assign(KIT.STRIKES, {
+  run_slide: { dur: .74, step: 640, slide: .42, sq: -.06, sfx: "whoosh", sfx2: [.12, "slash"], flow: ["blade", "armF", "elbF", "twist"], hits: [{ t0: .13, t1: .36, reach: 118, back: 25, y0: 105, y1: -10, kind: "cleave", wide: true }],
+    keys: { bodyY: [[0, -.12], [.09, -.5], [.46, -.5], [.6, -.34], [.74, -.1]], lean: [[0, .3], [.09, -.16], [.2, .16], [.42, .22], [.74, .24]], twist: [[0, 0], [.1, -.55], [.24, .5], [.42, .55], [.74, 0]],
+      armF: [[0, .4], [.09, 1.1], [.15, 1.45], [.22, 1.5], [.32, 1.1], [.46, .7], [.74, .35]], elbF: [[0, 1.0], [.09, 1.5], [.15, .4], [.24, .1], [.46, .4], [.74, 1.0]],
+      blade: [[0, .95], [.09, 1.7], [.15, .7], [.22, -.1], [.34, -.6], [.5, -.7], [.74, .6]], grip: [[0, 0], [.74, 0]], armB: [[0, .3], [.1, .9], [.22, -.7], [.46, -.8], [.74, .2]], elbB: [[0, .6], [.22, .3], [.74, .6]],
+      fNx: [[0, .3], [.09, .46], [.48, .46], [.74, .26]], fFx: [[0, -.3], [.09, -.42], [.48, -.42], [.74, -.22]] } },
+  run_plant: { dur: .7, step: 430, slide: .15, sq: -.12, sfx: "huff", sfx2: [.19, "kick"], hits: [{ t0: .2, t1: .3, reach: 128, back: -8, y0: 140, y1: 35, kind: "haymaker" }],
+    keys: { armF: [[0, .4], [.07, -.2], [.15, -.45], [.2, 1.5], [.3, 1.5], [.44, .8], [.7, .55]], elbF: [[0, 1.4], [.15, 1.7], [.2, 0], [.3, .05], [.44, 1.2], [.7, 1.35]], gF: [[0, 0], [.15, .1], [.2, .6], [.3, .5], [.4, -.05], [.48, 0]],
+      armB: [[0, .7], [.15, 1.2], [.2, -.5], [.34, -.5], [.7, .75]], elbB: [[0, 1.3], [.15, .7], [.2, 1.3], [.7, 1.3]], twist: [[0, 0], [.15, .55], [.2, -.4], [.32, -.4], [.7, 0]],
+      lean: [[0, .3], [.08, -.2], [.15, -.22], [.2, .55], [.34, .55], [.5, .32], [.7, .22]], bodyY: [[0, -.1], [.12, -.28], [.2, -.36], [.36, -.33], [.7, -.1]], fNx: [[0, .3], [.08, .56], [.42, .5], [.7, .37]], fFx: [[0, -.3], [.12, -.45], [.2, -.62], [.42, -.6], [.7, -.4]] } },
   run_lunge: { dur: .62, step: 700, hop: -480, slide: .38, sq: -.12, sfx: "whoosh", hits: [{ t0: .08, t1: .4, reach: 95, back: -8, y0: 130, y1: 40, kind: "haymaker" }],   // Camila: a flying punch, the gauntlet out in front
     keys: { lean: [[0, .3], [.06, .95], [.36, 1.0], [.46, .45], [.62, .25]], arch: [[0, 0], [.06, -.2], [.36, -.2], [.46, .1], [.62, 0]], bodyY: [[0, -.1], [.06, 0], [.4, 0], [.48, -.32], [.62, -.1]],
       armF: [[0, .5], [.06, 1.55], [.36, 1.55], [.46, 1.1], [.62, .55]], elbF: [[0, 1.3], [.06, 0], [.36, 0], [.46, .8], [.62, 1.3]], aS: [[0, 0], [.06, .2], [.32, .2], [.42, 0]], gF: [[0, 0], [.06, .35], [.34, .3], [.46, 0]],
@@ -7761,7 +7910,7 @@ Object.assign(KIT.STRIKES, {
       fNy: [[0, 0], [.1, .3], [.34, .25], [.4, 0], [.74, 0]], fFy: [[0, 0], [.1, .26], [.34, .2], [.4, 0], [.74, 0]], fP: [[0, 0], [.1, -.5], [.34, -.3], [.4, .3], [.6, .3], [.74, 0]] } },
 });
 function runAttack(p, kind) {                       // at it: the lunge (or the jump) carries you to the nearest thing ahead, at your height, if there's one in reach
-  const drop = kind === "run_drop", far = drop ? 230 : 540;   // (Rose's drop only reaches for what's close: from 540 px away at up to 980 px/s it flew way too far, homing in. The user, 2026-10-29: "rose's forward lunge when running fast is lunging wayyy too far and almost homing onto enemies")
+  const drop = kind === "run_drop" || kind === "atk_c_leap", far = drop ? 230 : 540;   // (Rose's drop only reaches for what's close: from 540 px away at up to 980 px/s it flew way too far, homing in. The user, 2026-10-29: "rose's forward lunge when running fast is lunging wayyy too far and almost homing onto enemies")
   const S = KIT.STRIKES[kind] || KIT.CAT_MOVES[kind] || {}, T = foesAlive().filter(e => Math.sign(e.x - p.x) === p.face && !walled(e.x, p.x) && Math.abs(e.x - p.x) < far && Math.abs(e.y - p.y) < 140).sort((a, b) => Math.abs(a.x - p.x) - Math.abs(b.x - p.x))[0];
   if (!T || !S.hop) return; const air = 2 * -S.hop / (GRAV * WEIGHT), d = Math.abs(T.x - p.x) - 50;   // (its time in the air)
   p.vx = p.face * clamp(d / Math.max(.2, drop ? air * .55 : air), drop ? 180 : 420, drop ? 440 : 980);
@@ -7797,6 +7946,140 @@ const COMBOS = {
   ninja:   { groundB: ["nj_c1", "chop2", "tornado"], air1: ["flykick", "tornado", "flipaxe"], air2: ["nj_c1", "flykick", "flipaxe"], upChain: ["gu_fist", "up_kick", "flykick"] },
 };
 const setOf = sp => { const S = KIT.MOVESETS[sp.move.set] || KIT.MOVESETS.brawler, o = OWN_SETS[sp.id], C = COMBOS[sp.move.set] || COMBOS.brawler; return o ? (o.S || (o.S = { ...S, ...C, ...o })) : (S.__c || (S.__c = { ...S, ...C })); };
+// ── the new attacks (Starky, 2026-12-22: "can we have better combat animations? besides rose's charged combo and jumping forward slash when she runs, the rest are really lacking
+// and don't seem like real attacks. especially the air attacks which just look like they're glitching into hits"). What those two have that the rest didn't: a wind-up you can see, the
+// whole body in the blow, a held finish. So every one of these gathers first (the hips and shoulders turned away from it, the weapon back), goes through in three or four frames with
+// the hips ahead of the shoulders ahead of the arm, carries on past, and holds before it settles. In the air the legs are part of it: drawn back in the gather, thrown forward in the
+// blow, tucked in the somersaults. flowAll: every channel sweeps through its keys (the old ones held each pose and jumped to the next). push: [t, vx, vy] carried on as the gather
+// ends; float: how long the gather holds her up in the air (once a jump); hand: its turn goes round by the hand that has the weapon, whichever way she faces; ownAir: its own legs in
+// the air. For their first-size weapons; the grown ones keep their own. In every level since 2026-12-22 (Starky: "okay they feel good now"); ?oldattacks: as they were before
+const ATK_ON = !/[?&]oldattacks(&|$)/.test(location.search);
+const ATK = { on: !!(MOVE && ATK_ON), sets: {
+  rose: { ground: ["atk_r_cut", "atk_r_rise", "atk_r_cleave"], groundB: ["atk_r_thrust", "atk_r_wheel", "atk_r_swing"], air1: ["atk_r_bow", "atk_r_turn", "atk_r_fall"], air2: ["atk_r_dart", "atk_r_turn", "atk_r_fall"], up: "atk_r_up", down: "atk_r_down", upChain: ["atk_r_launch", "atk_r_up", "atk_r_fall"], launch: "atk_r_launch", run: "run_drop" },
+  camila: { ground: ["atk_c_jab", "atk_c_hook", "atk_c_over"], groundB: ["atk_c_gut", "atk_c_back", "atk_c_rocket"], air1: ["atk_c_drop", "atk_c_airhook", "atk_c_fall"], air2: ["atk_c_fly", "atk_c_airback", "atk_c_fall"], up: "atk_c_up", down: "atk_c_down", upChain: ["atk_c_launch", "atk_c_up", "atk_c_fall"], launch: "atk_c_launch", run: "atk_c_leap" } } };
+const atkSet = p => { if (!ATK.on || p !== player || !p.rig.hm || KIT.giantSet(p)) return null; const A = ATK.sets[p.rig.id], S = A && setOf(p.rig.spec); return A ? A.S || (A.S = { ...S, ...A, air: A.air1 }) : null; };
+const atkRun = p => ATK.on && p === player && p.rig.hm && ATK.sets[p.rig.id] ? ATK.sets[p.rig.id].run : null;
+{ const A = { flowAll: true, hand: true, ownAir: true }, T = (...a) => a.reduce((o, v, i) => (i % 2 ? o[o.length - 1].push(v) : o.push([v]), o), []);   // (T: time, value, time, value ...)
+  Object.assign(KIT.STRIKES, {
+  // Rose on the ground: a cut down across, back up the other way, and a leaping turn into a cleave
+  atk_r_cut: { ...A, dur: .5, chain: .29, step: 60, stepIn: [.09, 330], sq: -.04, sfx: "slash", hits: [{ t0: .145, t1: .2, reach: 117, back: 5, y0: 130, y1: 0, kind: "slash" }], keys: {
+    twistH: T(0, 0, .09, -.4, .14, .42, .3, .5, .5, 0), twistU: T(0, 0, .1, -.5, .16, .3, .3, .4, .5, 0), lean: T(0, .15, .09, -.16, .16, .5, .3, .55, .5, .26), arch: T(0, 0, .09, -.2, .17, .2, .5, 0), bodyY: T(0, -.08, .09, -.06, .17, -.3, .3, -.3, .5, -.08),
+    armF: T(0, .6, .09, 2.75, .115, 2.6, .165, 1.0, .23, .5, .32, .5, .5, .35), elbF: T(0, 1.1, .09, 1.25, .16, .1, .24, .2, .5, 1.15), spF: T(0, .1, .09, .5, .17, 0, .24, -.35, .34, -.3, .5, 0), blade: T(0, .95, .09, 3.75, .115, 3.5, .165, 1.1, .23, .15, .32, .1, .5, .95), grip: T(0, 0, .5, 0),
+    armB: T(0, 1.2, .09, 1.5, .17, -.5, .3, -.75, .5, 1.2), elbB: T(0, .5, .17, .7, .5, .5), spB: T(0, 0, .17, .4, .3, .45, .5, 0), fNx: T(0, .2, .09, .05, .17, .42, .34, .42, .5, .24), fNy: T(0, 0, .08, .1, .16, 0), fFx: T(0, -.22, .17, -.38, .34, -.38, .5, -.2), hF: T(0, .1, .17, .7, .34, .7, .5, .1) } },
+  atk_r_rise: { ...A, dur: .5, chain: .3, step: 60, stepIn: [.08, 260], sq: .06, sfx: "slash", hits: [{ t0: .12, t1: .2, reach: 117, back: 15, y0: 175, y1: 5, kind: "slash" }], keys: {
+    twistH: T(0, .4, .07, .5, .15, -.35, .3, -.45, .5, 0), twistU: T(0, .4, .08, .6, .16, -.3, .3, -.45, .5, 0), lean: T(0, .45, .07, .6, .16, -.12, .3, -.22, .5, .2), arch: T(0, .1, .07, .2, .17, -.25, .3, -.3, .5, 0), bodyY: T(0, -.24, .07, -.36, .16, .03, .28, .03, .5, -.08),
+    armF: T(0, .2, .07, .05, .12, .9, .17, 2.3, .25, 2.75, .34, 2.7, .5, .7), elbF: T(0, .3, .07, .5, .14, .05, .25, .15, .5, 1.1), spF: T(0, -.3, .08, -.4, .16, .15, .28, .5, .5, .1), blade: T(0, -.8, .07, -1.15, .12, .7, .17, 2.5, .25, 3.5, .34, 3.55, .5, 1.1),
+    armB: T(0, -.4, .07, .5, .17, -.6, .3, -.7, .5, 1), elbB: T(0, .7, .5, .5), spB: T(0, .3, .17, .5, .5, 0), fNx: T(0, .36, .08, .4, .3, .34, .5, .24), fFx: T(0, -.36, .08, -.36, .17, -.24, .3, -.22, .5, -.2), hN: T(0, 0, .16, .6, .28, .6, .5, 0), hF: T(0, .6, .08, .3, .17, .85, .3, .8, .5, .1) } },
+  atk_r_cleave: { ...A, dur: .92, dmg: 1, step: 170, hop: -430, dive: [.3, 850], slide: .1, sq: .1, sfx: "slash", sfx2: [.32, "whoosh"], hits: [{ t0: .345, t1: .42, reach: 122, back: 10, y0: 165, y1: -20, kind: "cleave", wide: true }], keys: {
+    spin: T(0, 0, .05, .15, .22, 5.9, .27, TAU, .92, TAU), twistH: T(0, 0, .26, -.2, .35, .25, .92, 0), twistU: T(0, 0, .26, -.3, .36, .25, .92, 0), lean: T(0, .2, .1, .12, .27, -.3, .36, .85, .46, .9, .66, .75, .92, .26), arch: T(0, 0, .12, -.1, .28, -.42, .37, .32, .66, .2, .92, 0), bodyY: T(0, -.2, .08, 0, .3, .02, .38, -.36, .66, -.36, .92, -.08),
+    armF: T(0, .5, .12, 1.7, .25, 3.0, .3, 3.05, .35, 1.2, .39, .45, .48, .3, .66, .4, .92, .35), elbF: T(0, .6, .12, .15, .27, .75, .34, .1, .66, .3, .92, 1.15), blade: T(0, .2, .12, .7, .25, 3.6, .3, 3.75, .35, 1.1, .39, -.45, .48, -.7, .66, -.65, .92, .95), grip: T(0, 0, .2, .2, .27, 1, .7, 1, .92, 0),
+    armB: T(0, .8, .12, 1.5, .27, 2.9, .3, 2.9, .35, 1.1, .4, .5, .66, .5, .92, 1.3), elbB: T(0, .6, .12, .3, .27, .8, .36, .2, .92, .45), fNx: T(0, .26, .12, .2, .28, .05, .38, .42, .7, .42, .92, .24), fNy: T(0, 0, .12, .34, .28, .3, .37, .06, .4, 0), fFx: T(0, -.24, .12, .02, .28, -.35, .38, -.38, .7, -.38, .92, -.2), fFy: T(0, 0, .12, .16, .28, .36, .38, 0), hF: T(0, .4, .36, .4, .42, .75, .7, .7, .92, .1), fP: T(0, 0, .12, -.5, .3, -.4, .39, 0) } },
+  // ... forward: a lunge with the point, a low turn sweeping round, and a two-handed swing from the hips
+  atk_r_thrust: { ...A, dur: .52, chain: .31, step: 40, stepIn: [.11, 620], slide: .1, sq: -.1, sfx: "slash", hits: [{ t0: .15, t1: .24, reach: 135, back: -5, y0: 120, y1: 45, kind: "slash" }], keys: {
+    twistH: T(0, 0, .1, -.5, .16, .35, .3, .4, .52, 0), twistU: T(0, 0, .11, -.6, .17, .45, .3, .45, .52, 0), lean: T(0, .2, .1, -.1, .17, .62, .3, .62, .52, .26), arch: T(0, 0, .1, -.05, .18, -.08, .52, 0), bodyY: T(0, -.1, .1, -.22, .17, -.36, .32, -.35, .52, -.08),
+    armF: T(0, .5, .1, -.55, .12, -.45, .165, 1.5, .22, 1.62, .32, 1.55, .52, .35), elbF: T(0, 1.1, .1, 1.95, .12, 1.9, .165, .05, .3, 0, .52, 1.15), aS: T(0, 0, .13, 0, .17, .2, .28, .14, .4, 0), blade: T(0, .95, .1, .15, .13, .15, .175, .05, .24, -.1, .38, -.25, .52, .95), armB: T(0, 1.2, .1, 1.6, .17, -.8, .32, -.95, .52, 1.2), elbB: T(0, .5, .1, .2, .17, .3, .52, .5), spB: T(0, 0, .17, .35, .32, .4, .52, 0),
+    fNx: T(0, .24, .09, .1, .17, .46, .34, .46, .52, .24), fNy: T(0, 0, .08, .14, .16, 0), fFx: T(0, -.22, .1, -.22, .17, -.4, .34, -.4, .52, -.2), hF: T(0, .1, .17, .85, .34, .85, .52, .1), headRot: T(0, 0, .17, -.25, .3, -.25, .52, 0) } },
+  atk_r_wheel: { ...A, dur: .56, chain: .4, step: 160, slide: .2, sq: -.08, sfx: "slash", hits: [{ t0: .1, t1: .3, reach: 117, back: 95, y0: 90, y1: -5, kind: "slash" }], keys: {
+    spin: T(0, 0, .07, -.2, .17, 3.0, .27, 5.9, .32, TAU, .56, TAU), twistU: T(0, .3, .07, -.5, .14, .1, .3, .3, .4, .35, .56, 0), lean: T(0, .4, .08, .3, .2, .42, .34, .4, .56, .24), bodyY: T(0, -.2, .08, -.36, .28, -.4, .38, -.32, .56, -.08),
+    armF: T(0, .8, .07, 1.0, .13, 1.35, .3, 1.25, .38, .9, .56, .4), elbF: T(0, .4, .08, .5, .14, .05, .32, .1, .56, 1.1), spF: T(0, 0, .07, .7, .16, .3, .32, -.3, .4, -.3, .56, 0), blade: T(0, .5, .08, .45, .2, .3, .3, .2, .38, -.1, .56, .95), armB: T(0, .4, .1, 1.1, .3, .9, .56, 1.1), elbB: T(0, .4, .12, .2, .56, .5), spB: T(0, 0, .12, .9, .3, .8, .56, 0),
+    fNx: T(0, .4, .1, .22, .3, .3, .38, .36, .56, .24), fFx: T(0, -.36, .1, -.26, .3, -.34, .56, -.2), fNz: T(0, .1, .15, .2, .56, .1), fFz: T(0, .1, .15, .2, .56, .1), hF: T(0, .6, .3, .7, .56, .1) } },
+  atk_r_swing: { ...A, dur: .8, dmg: 1, step: 40, stepIn: [.2, 520], slide: .12, sq: -.06, sfx: "slash", sfx2: [.21, "whoosh"], hits: [{ t0: .25, t1: .35, reach: 128, back: 30, y0: 130, y1: 25, kind: "cleave", wide: true }], keys: {
+    twistH: T(0, 0, .15, -.75, .2, -.75, .27, .4, .4, .45, .56, .42, .8, 0), twistU: T(0, 0, .16, -.75, .215, -.7, .28, .2, .4, .4, .56, .38, .8, 0), lean: T(0, .2, .16, -.05, .27, .42, .42, .5, .56, .45, .8, .26), arch: T(0, 0, .16, -.2, .28, .1, .8, 0), bodyY: T(0, -.1, .16, -.2, .28, -.33, .56, -.33, .8, -.08),
+    armF: T(0, .8, .15, 1.75, .2, 1.8, .27, 1.45, .36, 1.05, .56, 1.0, .8, .35), elbF: T(0, .8, .15, 1.35, .2, 1.3, .27, .05, .4, .15, .56, .25, .8, 1.15), spF: T(0, 0, .15, .9, .2, .9, .27, .2, .36, 0, .56, 0, .8, 0), blade: T(0, 1.0, .15, 2.2, .2, 2.1, .27, .6, .36, -.05, .56, -.15, .8, .95), grip: T(0, 0, .1, 1, .6, 1, .8, 0), armB: T(0, 1.2, .15, 1.8, .27, 1.5, .56, 1.3, .8, 1.3), elbB: T(0, .5, .15, .9, .27, .2, .4, .9, .8, .45),
+    fNx: T(0, .1, .13, -.02, .19, .1, .26, .42, .58, .42, .8, .24), fNy: T(0, 0, .12, .24, .19, .2, .26, 0), fFx: T(0, -.24, .16, -.26, .27, -.38, .58, -.38, .8, -.2), hF: T(0, .1, .18, .1, .28, .85, .58, .8, .8, .1) } },
+  atk_r_launch: { ...A, dur: .54, chain: .34, step: 50, stepIn: [.1, 150], sq: .1, sfx: "slash", hits: [{ t0: .145, t1: .27, reach: 112, back: 40, y0: 195, y1: 10, kind: "upper", wide: true }], keys: {
+    twistH: T(0, 0, .09, -.45, .17, .3, .3, .35, .54, 0), twistU: T(0, 0, .1, -.55, .19, .3, .3, .35, .54, 0), lean: T(0, .2, .09, .55, .17, -.1, .25, -.3, .34, -.28, .54, .22), arch: T(0, 0, .09, .2, .18, -.3, .34, -.35, .54, 0), bodyY: T(0, -.1, .09, -.42, .18, .06, .32, .06, .54, -.08),
+    armF: T(0, .4, .09, -.7, .11, -.6, .155, .8, .2, 2.5, .26, 3.0, .36, 3.0, .54, .5), elbF: T(0, .8, .09, .45, .16, .1, .3, .15, .54, 1.1), blade: T(0, .8, .09, -2.1, .11, -2.0, .155, .3, .2, 2.4, .26, 2.6, .36, 2.6, .54, .95), grip: T(0, 0, .54, 0),
+    armB: T(0, 1, .09, .9, .2, -.5, .34, -.6, .54, 1.2), elbB: T(0, .5, .09, 1.2, .2, .4, .54, .5), spB: T(0, 0, .2, .5, .54, 0), headRot: T(0, 0, .09, .1, .2, -.25, .34, -.3, .54, 0), fNx: T(0, .22, .09, .3, .54, .24), fFx: T(0, -.22, .09, -.3, .2, -.2, .54, -.2), hN: T(0, 0, .1, 0, .19, .8, .32, .8, .54, 0), hF: T(0, .1, .1, .4, .19, .9, .32, .9, .54, .1) } },
+  // Rose in the air: bent back like a bow and down through it; a dart with the point; a tilted turn; a somersault down onto them; a turning rise; the blade swung down under her
+  atk_r_bow: { ...A, dur: .6, chain: .38, float: .13, step: 0, sq: .1, sfx: "slash", hits: [{ t0: .18, t1: .27, reach: 117, back: 5, y0: 145, y1: -40, kind: "slash" }], keys: {
+    twistH: T(0, 0, .12, -.3, .2, .25, .4, .25, .6, 0), twistU: T(0, 0, .13, -.4, .21, .3, .4, .3, .6, 0), lean: T(0, .1, .12, -.45, .145, -.42, .21, .65, .29, .95, .4, .9, .6, .3), arch: T(0, 0, .12, -.5, .145, -.48, .21, .3, .3, .45, .4, .4, .6, .05), headRot: T(0, 0, .12, .3, .22, -.2, .4, -.2, .6, 0),
+    armF: T(0, 1.4, .1, 3.1, .145, 3.15, .185, 1.9, .22, 1.0, .29, .6, .4, .6, .6, .7), elbF: T(0, .6, .11, 1.05, .15, 1.0, .2, .05, .4, .1, .6, .5), blade: T(0, 1.6, .1, 3.9, .145, 4.0, .185, 2.0, .22, .3, .29, -.85, .4, -.95, .6, .2), grip: T(0, .3, .08, 1, .42, 1, .6, .5), armB: T(0, 1.4, .1, 3.0, .145, 3.0, .19, 1.7, .22, .7, .3, .3, .6, .7), elbB: T(0, .6, .11, 1.05, .2, .2, .6, .5),
+    fNx: T(0, .16, .12, -.28, .15, -.28, .22, .14, .4, .16, .6, .16), fNy: T(0, .2, .12, .36, .22, .3, .4, .28, .6, .2), fFx: T(0, -.16, .12, -.42, .15, -.42, .22, -.3, .4, -.3, .6, -.14), fFy: T(0, .16, .12, .4, .22, .3, .4, .28, .6, .14), fP: T(0, -.5, .12, -.8, .24, -.3, .6, -.5) } },
+  atk_r_dart: { ...A, dur: .56, chain: .36, float: .13, push: [.12, 470], step: 0, sq: -.1, sfx: "slash", hits: [{ t0: .16, t1: .3, reach: 135, back: -5, y0: 115, y1: 5, kind: "slash" }], keys: {
+    twistH: T(0, 0, .11, -.5, .17, .3, .36, .35, .56, 0), twistU: T(0, 0, .12, -.6, .18, .4, .36, .45, .56, 0), lean: T(0, .15, .11, -.12, .18, .95, .3, 1.1, .38, 1.0, .56, .3), arch: T(0, 0, .11, .15, .18, -.25, .36, -.28, .56, 0), headRot: T(0, 0, .18, -.45, .36, -.5, .56, 0),
+    armF: T(0, .8, .11, -.5, .13, -.4, .175, 1.35, .24, 1.5, .36, 1.45, .56, .7), elbF: T(0, .8, .11, 2.0, .13, 1.95, .175, .05, .36, 0, .56, .7), aS: T(0, 0, .13, 0, .18, .18, .3, .15, .44, 0), blade: T(0, .9, .11, .2, .13, .2, .18, 0, .28, -.2, .36, -.15, .56, .4), armB: T(0, .8, .11, 1.5, .18, -.8, .36, -1.0, .56, .5), elbB: T(0, .6, .18, .2, .56, .6), spB: T(0, 0, .18, .3, .36, .35, .56, 0),
+    fNx: T(0, .16, .11, .3, .18, -.15, .3, -.3, .4, -.28, .56, .14), fNy: T(0, .2, .11, .4, .18, .2, .36, .26, .56, .2), fFx: T(0, -.16, .11, .02, .18, -.45, .3, -.58, .4, -.54, .56, -.14), fFy: T(0, .16, .11, .42, .18, .3, .36, .36, .56, .14), fP: T(0, -.4, .18, -.9, .36, -.9, .56, -.5) } },
+  atk_r_turn: { ...A, dur: .54, chain: .4, float: .06, step: 0, sq: .04, sfx: "slash", hits: [{ t0: .1, t1: .32, reach: 117, back: 95, y0: 125, y1: -15, kind: "slash" }], keys: {
+    spin: T(0, 0, .06, -.15, .16, 2.9, .28, 5.9, .34, TAU, .54, TAU), twistU: T(0, .2, .06, -.45, .15, .1, .32, .35, .42, .35, .54, 0), lean: T(0, .5, .08, .15, .2, .4, .34, .15, .54, .15), arch: T(0, .2, .1, -.1, .3, -.2, .54, 0),
+    armF: T(0, .3, .06, .7, .13, 1.4, .24, 1.6, .34, 1.7, .42, 1.6, .54, .8), elbF: T(0, .2, .06, .4, .13, 0, .36, .05, .54, .6), spF: T(0, 0, .06, .5, .16, .25, .34, -.15, .54, 0), blade: T(0, -.8, .06, -.3, .13, .4, .24, .6, .34, .75, .44, .7, .54, .8), grip: T(0, .4, .05, 0, .54, 0), armB: T(0, .3, .1, 1.2, .3, 1.4, .54, .5), elbB: T(0, .4, .12, .15, .54, .6), spB: T(0, 0, .12, .8, .32, .8, .54, 0),
+    fNx: T(0, .4, .1, .2, .2, .06, .34, .24, .54, .16), fNy: T(0, .3, .1, .36, .22, .4, .36, .3, .54, .2), fFx: T(0, .08, .1, -.2, .22, -.4, .36, -.38, .54, -.14), fFy: T(0, .28, .1, .16, .22, .1, .36, .16, .54, .14), fP: T(0, -.5, .2, -.8, .54, -.5) } },
+  atk_r_fall: { ...A, dur: .86, float: .2, push: [.03, 210, -230], dive: [.34, 900], step: 0, sq: .12, sfx: "slash", sfx2: [.33, "whoosh"], hits: [{ t0: .2, t1: .32, reach: 100, back: 60, y0: 170, y1: 20, kind: "slash" }, { t0: .365, t1: .5, reach: 122, back: 20, y0: 150, y1: -50, kind: "smash", wide: true }], keys: {
+    flip: T(0, 0, .05, -.12, .18, 3.0, .29, 5.95, .34, TAU, .86, TAU), lean: T(0, .1, .06, -.1, .16, .45, .28, .2, .33, -.12, .39, .8, .5, .85, .66, .75, .86, .26), arch: T(0, 0, .06, -.2, .16, .45, .28, 0, .33, -.4, .4, .3, .66, .2, .86, 0), headRot: T(0, 0, .16, .3, .33, .1, .42, -.2, .86, 0), bodyY: T(0, 0, .36, 0, .44, -.34, .66, -.34, .86, -.08),
+    armF: T(0, 1.9, .06, 2.9, .16, 2.6, .28, 2.95, .335, 3.1, .375, 1.6, .41, .5, .5, .3, .66, .4, .86, .35), elbF: T(0, .2, .06, .4, .16, .1, .3, .3, .335, .75, .39, .1, .66, .3, .86, 1.15), blade: T(0, 2.3, .06, 3.3, .16, 2.8, .28, 3.3, .335, 3.8, .375, 1.7, .41, -.4, .5, -.95, .66, -.9, .86, .95), grip: T(0, 0, .06, 1, .7, 1, .86, 0), armB: T(0, 1.2, .06, 2.7, .16, 2.5, .3, 2.9, .335, 2.9, .38, 1.5, .42, .5, .66, .5, .86, 1.3), elbB: T(0, .3, .1, .4, .335, .8, .4, .2, .86, .45),
+    fNx: T(0, .24, .06, .1, .16, .24, .28, .15, .335, -.1, .41, .38, .7, .4, .86, .24), fNy: T(0, .3, .06, .3, .15, .56, .26, .5, .335, .3, .43, .04, .47, 0), fFx: T(0, -.38, .06, -.2, .16, .1, .28, -.05, .335, -.4, .41, -.34, .7, -.36, .86, -.2), fFy: T(0, .16, .06, .24, .15, .5, .26, .46, .335, .36, .43, .06, .47, 0), fP: T(0, -.5, .33, -.6, .44, 0), hF: T(0, 0, .42, 0, .48, .7, .7, .7, .86, .1) } },
+  atk_r_up: { ...A, dur: .6, step: 50, hop: -580, sq: .14, sfx: "slash", hits: [{ t0: .05, t1: .32, reach: 100, back: 45, y0: 205, y1: 20, kind: "slash" }], keys: {
+    spin: T(0, 0, .05, .3, .2, 4.2, .3, 6.0, .36, TAU, .6, TAU), lean: T(0, .4, .06, .1, .16, -.12, .34, -.2, .6, .1), arch: T(0, .2, .1, -.25, .3, -.35, .4, -.3, .6, 0), headRot: T(0, .1, .12, -.3, .36, -.3, .6, 0),
+    armF: T(0, -.3, .04, .3, .1, 1.7, .17, 2.7, .26, 3.1, .42, 3.1, .6, 1.2), elbF: T(0, .4, .08, .05, .4, .1, .6, .6), blade: T(0, -1.2, .04, 0, .1, 1.4, .17, 2.2, .26, 2.5, .44, 2.5, .6, 1.4), grip: T(0, 0, .6, 0), armB: T(0, .8, .1, .2, .24, -.3, .42, -.4, .6, .3), elbB: T(0, 1, .12, .2, .6, .5), spB: T(0, 0, .12, .6, .36, .4, .6, 0),
+    fNx: T(0, .16, .08, .1, .16, .24, .36, .22, .6, .14), fNy: T(0, .4, .08, .1, .18, .36, .36, .38, .6, .2), fFx: T(0, 0, .08, -.1, .18, -.14, .36, -.16, .6, -.14), fFy: T(0, .4, .08, .04, .18, 0, .36, .02, .6, .12), fP: T(0, -.3, .1, -.9, .4, -.9, .6, -.5) } },
+  atk_r_down: { ...A, dur: .56, float: .1, step: 0, sq: .08, sfx: "slash", hits: [{ t0: .2, t1: .32, reach: 92, back: 65, y0: 30, y1: -24, kind: "slash", wide: true }], keys: {
+    twistH: T(0, 0, .11, -.3, .2, .3, .36, .35, .56, 0), twistU: T(0, 0, .11, -.4, .2, .35, .36, .4, .56, 0), lean: T(0, .1, .11, -.25, .2, .8, .28, 1.0, .4, .9, .56, .3), arch: T(0, 0, .11, -.35, .2, .4, .3, .6, .38, .5, .56, 0), headRot: T(0, 0, .2, .2, .36, .25, .56, 0),
+    armF: T(0, 1.6, .1, 3.0, .13, 2.95, .18, 1.35, .22, .7, .3, .25, .4, .22, .56, .5), elbF: T(0, .5, .1, .8, .19, .05, .38, .05, .56, .5), blade: T(0, 1.8, .1, 3.5, .13, 3.4, .18, 1.35, .22, .2, .3, -.75, .4, -.75, .56, .2), grip: T(0, .4, .08, 1, .24, 1, .34, .2, .56, 0), armB: T(0, 1.2, .1, 2.9, .19, 1.2, .24, .5, .36, 1.2, .56, .8), elbB: T(0, .6, .1, .9, .2, .1, .36, .3, .56, .6),
+    fNx: T(0, .16, .11, .28, .2, -.05, .3, -.2, .4, -.16, .56, .14), fNy: T(0, .24, .11, .3, .2, .4, .3, .44, .4, .36, .56, .2), fFx: T(0, -.14, .11, 0, .2, -.35, .3, -.46, .4, -.42, .56, -.14), fFy: T(0, .2, .11, .36, .2, .44, .3, .46, .4, .4, .56, .16), fP: T(0, -.4, .2, -.9, .4, -.9, .56, -.5) } },
+  // Camila on the ground: a jab with her shoulder in it, a low hook with the other hand, and a big one over the top off a stamp
+  atk_c_jab: { ...A, dur: .44, chain: .25, step: 40, stepIn: [.07, 380], sq: -.08, sfx: "punch", hits: [{ t0: .105, t1: .18, reach: 118, back: -8, y0: 130, y1: 50, kind: "jab" }], keys: {
+    twistH: T(0, 0, .07, -.3, .12, .4, .22, .4, .44, 0), twistU: T(0, 0, .075, -.4, .125, .5, .22, .45, .44, 0), lean: T(0, .22, .07, .02, .125, .42, .22, .4, .44, .22), bodyY: T(0, -.12, .07, -.16, .125, -.3, .24, -.28, .44, -.12),
+    armF: T(0, .55, .07, .3, .08, .4, .12, 1.5, .2, 1.5, .3, .9, .44, .55), elbF: T(0, 1.35, .07, 2.1, .08, 2.0, .12, 0, .19, .05, .3, 1.2, .44, 1.35), aS: T(0, 0, .09, 0, .125, .28, .19, .2, .28, 0), gF: T(0, 0, .08, .1, .125, .5, .19, .4, .3, 0), armB: T(0, .75, .07, 1.0, .125, .5, .22, .5, .44, .75), elbB: T(0, 1.3, .07, 1.6, .125, 2.1, .22, 2.1, .44, 1.3),
+    fNx: T(0, .32, .07, .2, .125, .44, .25, .44, .44, .36), fNy: T(0, 0, .06, .1, .12, 0), fFx: T(0, -.36, .125, -.38, .25, -.38, .44, -.36), hF: T(0, .4, .125, .8, .25, .75, .44, .45) } },
+  atk_c_hook: { ...A, dur: .52, chain: .32, step: 60, stepIn: [.1, 260], sq: -.06, sfx: "punch", hits: [{ t0: .15, t1: .22, reach: 108, back: -8, y0: 120, y1: 35, kind: "hook" }], keys: {
+    twistH: T(0, .3, .09, .55, .16, -.3, .34, -.35, .52, 0), twistU: T(0, .3, .1, .65, .17, -.25, .34, -.32, .52, 0), lean: T(0, .35, .1, .3, .17, .45, .34, .42, .52, .22), arch: T(0, 0, .1, .15, .52, 0), bodyY: T(0, -.24, .1, -.4, .18, -.27, .3, -.26, .52, -.12),
+    armB: T(0, .7, .1, -.25, .125, -.1, .17, 1.35, .24, 1.55, .36, 1.5, .52, .75), elbB: T(0, 1.4, .1, 1.45, .125, 1.35, .17, .3, .24, .35, .36, .5, .52, 1.3), spB: T(0, .1, .1, .8, .125, .8, .17, .35, .24, 0, .36, 0, .52, .1), bS: T(0, 0, .13, 0, .17, .3, .3, .25, .42, 0), gB: T(0, 0, .13, 0, .17, .3, .26, 0), armF: T(0, 1.0, .1, 1.2, .18, .7, .3, .7, .52, .55), elbF: T(0, .8, .1, 1.5, .18, 2.15, .3, 2.1, .52, 1.35),
+    fNx: T(0, .4, .1, .36, .3, .3, .52, .36), fFx: T(0, -.36, .1, -.3, .18, -.24, .3, -.24, .52, -.36), hF: T(0, .6, .1, .2, .17, .9, .3, .9, .52, .45), headRot: T(0, 0, .17, -.12, .52, 0) } },
+  atk_c_over: { ...A, dur: .9, dmg: 1, step: 30, stepIn: [.22, 560], slide: .12, sq: -.06, sfx: "huff", sfx2: [.27, "kick"], hits: [{ t0: .305, t1: .4, reach: 126, back: -8, y0: 165, y1: 25, kind: "haymaker" }], keys: {
+    twistH: T(0, -.3, .17, -.7, .24, -.7, .31, .5, .5, .55, .64, .5, .9, 0), twistU: T(0, -.3, .18, -.75, .255, -.7, .32, .5, .5, .6, .64, .55, .9, 0), lean: T(0, .3, .17, -.35, .24, -.35, .32, .75, .42, .85, .64, .75, .9, .22), arch: T(0, 0, .17, -.4, .24, -.4, .33, .25, .64, .2, .9, 0), bodyY: T(0, -.2, .17, .02, .24, .02, .32, -.36, .64, -.36, .9, -.12), headRot: T(0, 0, .18, .2, .34, -.25, .64, -.2, .9, 0),
+    armF: T(0, .5, .1, -.2, .17, 2.6, .24, 2.95, .28, 2.5, .32, 1.5, .38, 1.15, .64, 1.15, .9, .55), elbF: T(0, 1.5, .1, 1.3, .17, 1.5, .24, 1.55, .28, 1.0, .32, 0, .5, .1, .64, .4, .9, 1.35), spF: T(0, 0, .17, .4, .24, .4, .33, 0, .9, 0), aS: T(0, 0, .28, 0, .32, .3, .46, .15, .6, 0), gF: T(0, 0, .17, .2, .27, .4, .32, 1.0, .46, .8, .64, .2, .74, 0),
+    armB: T(0, 1.2, .17, 1.75, .24, 1.75, .32, -.6, .5, -.8, .64, -.7, .9, .75), elbB: T(0, 1.0, .17, .3, .24, .3, .32, .9, .64, .9, .9, 1.3), spB: T(0, 0, .32, .3, .64, .3, .9, .1), fNx: T(0, .3, .13, .12, .22, .3, .3, .44, .66, .44, .9, .36), fNy: T(0, 0, .14, .36, .22, .32, .3, 0), fFx: T(0, -.3, .17, -.2, .32, -.38, .66, -.38, .9, -.36), hF: T(0, .4, .17, .1, .32, .9, .66, .85, .9, .45) } },
+  // ... forward: a rising drive into the ribs, a turning backhand, and a straight right off her back foot
+  atk_c_gut: { ...A, dur: .5, chain: .3, step: 60, stepIn: [.09, 470], slide: .08, sq: .04, sfx: "punch", hits: [{ t0: .135, t1: .21, reach: 112, back: -5, y0: 125, y1: 30, kind: "hook" }], keys: {
+    twistH: T(0, 0, .09, -.5, .15, .4, .28, .45, .5, 0), twistU: T(0, 0, .09, -.5, .16, .5, .28, .5, .5, 0), lean: T(0, .25, .09, .6, .16, .22, .28, .18, .5, .22), arch: T(0, 0, .09, .2, .17, -.18, .3, -.15, .5, 0), bodyY: T(0, -.15, .09, -.42, .16, -.16, .28, -.12, .5, -.12),
+    armF: T(0, .5, .09, -.6, .11, -.45, .15, 1.0, .2, 1.6, .28, 1.6, .5, .55), elbF: T(0, 1.35, .09, 1.35, .11, 1.3, .15, .75, .2, .55, .3, 1.0, .5, 1.35), aS: T(0, 0, .11, 0, .16, .3, .24, .15, .34, 0), gF: T(0, 0, .1, .15, .155, .65, .24, .45, .36, 0), armB: T(0, .75, .09, 1.3, .16, .6, .5, .75), elbB: T(0, 1.3, .16, 2.1, .3, 2.1, .5, 1.3), fNx: T(0, .32, .09, .4, .3, .4, .5, .36), fFx: T(0, -.36, .09, -.38, .16, -.3, .3, -.28, .5, -.36), hF: T(0, .4, .09, .4, .16, .95, .3, .9, .5, .45) } },
+  atk_c_back: { ...A, dur: .58, chain: .4, step: 180, slide: .1, sq: -.05, sfx: "whoosh", hits: [{ t0: .2, t1: .3, reach: 118, back: 40, y0: 140, y1: 45, kind: "hook", wide: true }], keys: {
+    spin: T(0, 0, .06, -.4, .15, -3.4, .23, -5.9, .28, -TAU, .58, -TAU), twistU: T(0, .3, .08, .7, .17, .45, .26, -.3, .38, -.4, .58, 0), lean: T(0, .25, .12, .2, .24, .3, .4, .28, .58, .22), bodyY: T(0, -.12, .1, -.26, .24, -.24, .4, -.26, .58, -.12),
+    armF: T(0, 1.2, .08, 1.2, .17, 1.4, .24, 1.6, .38, 1.55, .58, .55), elbF: T(0, .5, .08, 2.15, .15, 1.9, .22, .05, .42, .12, .58, 1.2), spF: T(0, 0, .08, -.5, .16, -.4, .23, .25, .42, .2, .56, 0), aS: T(0, 0, .17, 0, .23, .25, .38, .2, .48, 0), gF: T(0, 0, .16, .15, .23, .7, .34, .5, .46, 0), armB: T(0, .8, .1, .9, .24, .3, .4, -.1, .58, .75), elbB: T(0, 1.5, .1, 2.0, .26, 1.4, .58, 1.3),
+    fNx: T(0, .3, .12, .16, .24, .36, .4, .4, .58, .36), fFx: T(0, -.3, .12, -.16, .24, -.32, .4, -.36, .58, -.36), hF: T(0, .4, .15, .8, .4, .7, .58, .45), hN: T(0, 0, .12, .5, .24, .1, .3, 0) } },
+  atk_c_rocket: { ...A, dur: .88, dmg: 1, step: 20, stepIn: [.22, 760], slide: .16, sq: -.12, sfx: "huff", sfx2: [.25, "kick"], hits: [{ t0: .275, t1: .4, reach: 136, back: -8, y0: 140, y1: 35, kind: "haymaker" }], keys: {
+    twistH: T(0, 0, .17, -.8, .23, -.8, .29, .5, .5, .6, .62, .5, .88, 0), twistU: T(0, 0, .18, -.8, .24, -.75, .3, .6, .5, .65, .62, .55, .88, 0), lean: T(0, .25, .17, .05, .23, .02, .3, .8, .5, .85, .62, .75, .88, .22), arch: T(0, 0, .17, .1, .3, -.1, .88, 0), bodyY: T(0, -.12, .17, -.36, .23, -.38, .3, -.34, .62, -.36, .88, -.12), headRot: T(0, 0, .3, -.35, .62, -.3, .88, 0),
+    armF: T(0, .55, .17, -.75, .23, -.8, .29, 1.5, .4, 1.6, .62, 1.5, .88, .55), elbF: T(0, 1.35, .17, 1.75, .23, 1.8, .29, 0, .52, 0, .66, .5, .88, 1.35), aS: T(0, 0, .24, 0, .29, .38, .46, .25, .62, 0), gF: T(0, 0, .17, .25, .24, .4, .29, 1.1, .46, .9, .64, .1, .74, 0), armB: T(0, .75, .17, 1.6, .23, 1.6, .3, -.8, .5, -1.0, .62, -.9, .88, .75), elbB: T(0, 1.3, .17, .35, .23, .35, .3, .6, .62, .6, .88, 1.3), spB: T(0, 0, .3, .3, .62, .3, .88, .1),
+    fNx: T(0, .3, .15, .14, .23, .2, .29, .46, .64, .46, .88, .36), fNy: T(0, 0, .2, 0, .25, .12, .29, 0), fFx: T(0, -.36, .17, -.38, .29, -.4, .64, -.4, .88, -.36), hF: T(0, .4, .17, .2, .29, .95, .64, .9, .88, .45) } },
+  atk_c_launch: { ...A, dur: .56, chain: .36, step: 60, stepIn: [.1, 150], sq: .1, sfx: "punch", hits: [{ t0: .145, t1: .26, reach: 92, back: 35, y0: 172, y1: 30, kind: "upper", wide: true }], keys: {
+    twistH: T(0, 0, .1, -.6, .18, .45, .34, .5, .56, 0), twistU: T(0, 0, .1, -.6, .19, .45, .34, .5, .56, 0), lean: T(0, .22, .1, .62, .18, -.05, .26, -.28, .36, -.26, .56, .22), arch: T(0, 0, .1, .22, .19, -.3, .36, -.32, .56, 0), bodyY: T(0, -.12, .1, -.46, .18, .06, .34, .07, .56, -.12), headRot: T(0, 0, .1, .1, .2, -.3, .36, -.3, .56, 0),
+    armF: T(0, .55, .1, -.55, .12, -.4, .16, 1.2, .2, 2.4, .27, 2.95, .36, 2.95, .56, .55), elbF: T(0, 1.35, .1, 1.5, .12, 1.5, .16, 1.0, .2, .4, .3, .25, .56, 1.35), aS: T(0, 0, .13, 0, .2, .3, .3, .2, .4, 0), gF: T(0, 0, .1, .15, .17, .7, .3, .6, .42, 0), armB: T(0, .75, .1, 1.3, .2, .1, .34, -.4, .56, .75), elbB: T(0, 1.3, .1, 1.5, .2, 1.4, .56, 1.3),
+    fNx: T(0, .34, .1, .34, .2, .22, .34, .22, .56, .36), fFx: T(0, -.36, .1, -.3, .2, -.18, .34, -.18, .56, -.36), hN: T(0, 0, .1, 0, .19, .8, .34, .8, .56, 0), hF: T(0, .4, .1, .4, .19, .9, .34, .9, .56, .45) } },
+  // Camila in the air: a punch dropped down on them from behind her ear, a turning hook, the flying straight, the turning backhand, a somersault with both fists, the corkscrew up and the half moon down
+  atk_c_drop: { ...A, dur: .58, chain: .36, float: .13, step: 0, sq: .08, sfx: "punch", hits: [{ t0: .165, t1: .26, reach: 100, back: -8, y0: 125, y1: -35, kind: "punch" }], keys: {
+    twistH: T(0, 0, .11, -.5, .18, .35, .38, .4, .58, 0), twistU: T(0, 0, .12, -.6, .19, .45, .38, .5, .58, 0), lean: T(0, .1, .11, -.42, .135, -.4, .19, .75, .28, .9, .38, .85, .58, .3), arch: T(0, 0, .11, -.45, .19, .2, .3, .3, .58, 0), headRot: T(0, 0, .11, .25, .2, -.2, .38, -.15, .58, 0),
+    armF: T(0, .8, .1, 2.6, .135, 2.65, .175, 1.4, .22, .95, .32, .95, .58, .7), elbF: T(0, 1.3, .1, 1.9, .135, 1.8, .18, 0, .3, .05, .42, .7, .58, 1.1), aS: T(0, 0, .14, 0, .185, .3, .28, .2, .4, 0), gF: T(0, 0, .11, .2, .18, .75, .3, .5, .42, 0), armB: T(0, .8, .11, 1.7, .19, -.6, .36, -.8, .58, .5), elbB: T(0, 1, .11, .4, .2, .8, .58, 1), spB: T(0, 0, .19, .35, .58, 0),
+    fNx: T(0, .16, .11, -.22, .14, -.22, .2, .34, .38, .36, .58, .18), fNy: T(0, .2, .11, .36, .2, .36, .38, .38, .58, .2), fFx: T(0, -.16, .11, -.42, .2, -.34, .38, -.32, .58, -.14), fFy: T(0, .16, .11, .4, .2, .2, .38, .2, .58, .14), fP: T(0, -.5, .11, -.8, .58, -.5) } },
+  atk_c_airhook: { ...A, dur: .54, chain: .36, float: .06, step: 0, sq: .04, sfx: "punch", hits: [{ t0: .14, t1: .24, reach: 100, back: -8, y0: 130, y1: -15, kind: "hook" }], keys: {
+    twistH: T(0, .35, .09, .7, .16, -.3, .34, -.38, .54, 0), twistU: T(0, .4, .09, .75, .17, -.28, .34, -.35, .54, 0), lean: T(0, .6, .09, .25, .17, .55, .3, .5, .54, .25), arch: T(0, .2, .09, -.1, .18, .1, .54, 0),
+    armB: T(0, -.4, .09, -.2, .11, 0, .16, 1.4, .23, 1.6, .37, 1.55, .54, .7), elbB: T(0, .9, .09, 1.2, .11, 1.1, .16, .2, .24, .3, .37, .45, .54, 1.1), spB: T(0, .3, .09, 1.0, .12, .95, .17, .35, .24, 0, .37, 0, .54, 0), bS: T(0, 0, .11, 0, .165, .32, .3, .25, .44, 0), gB: T(0, 0, .11, 0, .165, .35, .28, 0), armF: T(0, 1.0, .1, 1.4, .18, .5, .32, .3, .54, .6), elbF: T(0, .3, .1, 1.0, .18, 2.0, .34, 1.9, .54, 1.2),
+    fNx: T(0, .34, .09, .34, .18, -.2, .32, -.28, .54, .14), fNy: T(0, .36, .09, .3, .18, .3, .32, .34, .54, .2), fFx: T(0, -.3, .09, -.3, .18, .26, .32, .34, .54, -.14), fFy: T(0, .2, .09, .3, .18, .38, .32, .38, .54, .14), fP: T(0, -.6, .54, -.5) } },
+  atk_c_fly: { ...A, dur: .58, chain: .36, float: .13, push: [.12, 480], step: 0, sq: -.12, sfx: "punch", hits: [{ t0: .16, t1: .3, reach: 116, back: -8, y0: 125, y1: 0, kind: "punch" }], keys: {
+    twistH: T(0, 0, .11, -.55, .17, .4, .36, .45, .58, 0), twistU: T(0, 0, .12, -.65, .18, .5, .36, .55, .58, 0), lean: T(0, .15, .11, -.05, .18, .95, .3, 1.1, .38, 1.0, .58, .3), arch: T(0, 0, .11, .1, .18, -.25, .36, -.25, .58, 0), headRot: T(0, 0, .18, -.45, .36, -.5, .58, 0),
+    armF: T(0, .7, .11, -.6, .13, -.5, .175, 1.45, .24, 1.6, .36, 1.55, .58, .7), elbF: T(0, 1.3, .11, 1.9, .13, 1.85, .175, 0, .36, 0, .58, 1.1), aS: T(0, 0, .13, 0, .18, .32, .3, .25, .44, 0), gF: T(0, 0, .11, .2, .18, .8, .32, .6, .44, 0), armB: T(0, .8, .11, 1.6, .18, -.7, .36, -.95, .58, .5), elbB: T(0, 1.0, .11, .4, .18, .4, .58, 1), spB: T(0, 0, .18, .3, .36, .35, .58, 0),
+    fNx: T(0, .16, .11, .06, .18, .1, .3, .14, .4, .14, .58, .14), fNy: T(0, .2, .11, .42, .18, .5, .36, .52, .58, .2), fFx: T(0, -.16, .11, .02, .18, -.45, .3, -.58, .4, -.55, .58, -.14), fFy: T(0, .16, .11, .4, .18, .26, .36, .34, .58, .14), fP: T(0, -.4, .18, -.9, .36, -.9, .58, -.5) } },
+  atk_c_airback: { ...A, dur: .56, chain: .4, float: .06, push: [.02, 200], step: 0, sq: .04, sfx: "whoosh", hits: [{ t0: .19, t1: .3, reach: 112, back: 40, y0: 135, y1: -10, kind: "hook", wide: true }], keys: {
+    spin: T(0, 0, .05, -.3, .14, -3.2, .23, -5.9, .28, -TAU, .56, -TAU), twistU: T(0, .4, .08, .7, .16, .45, .25, -.35, .38, -.45, .56, 0), lean: T(0, .6, .1, .3, .24, .3, .56, .25), arch: T(0, 0, .24, -.12, .56, 0),
+    armF: T(0, 1.4, .07, 1.2, .16, 1.4, .23, 1.65, .36, 1.7, .56, .7), elbF: T(0, .5, .08, 2.15, .15, 1.9, .22, .05, .42, .12, .56, 1.2), spF: T(0, 0, .08, -.5, .16, -.4, .23, .25, .42, .2, .56, 0), aS: T(0, 0, .17, 0, .23, .25, .38, .2, .48, 0), gF: T(0, .1, .15, .15, .22, .75, .34, .5, .46, 0), armB: T(0, -.7, .1, .9, .24, .2, .38, -.3, .56, .6), elbB: T(0, .4, .1, 2.0, .26, 1.3, .56, 1.1),
+    fNx: T(0, .14, .12, .18, .24, .34, .38, .32, .56, .16), fNy: T(0, .4, .12, .46, .24, .32, .38, .32, .56, .2), fFx: T(0, -.5, .12, .02, .24, -.36, .38, -.42, .56, -.14), fFy: T(0, .3, .12, .42, .24, .2, .38, .24, .56, .14), fP: T(0, -.7, .56, -.5) } },
+  atk_c_fall: { ...A, dur: .88, dmg: 1, float: .2, push: [.03, 210, -230], dive: [.34, 900], step: 0, sq: .12, sfx: "huff", sfx2: [.34, "kick"], hits: [{ t0: .365, t1: .5, reach: 104, back: 25, y0: 140, y1: -55, kind: "smash", wide: true }], keys: {
+    flip: T(0, 0, .05, -.12, .18, 3.0, .29, 5.95, .34, TAU, .88, TAU), lean: T(0, .2, .06, 0, .16, .5, .28, .2, .33, -.2, .39, .85, .5, .9, .66, .8, .88, .22), arch: T(0, 0, .06, -.1, .16, .5, .28, 0, .33, -.45, .4, .35, .66, .22, .88, 0), headRot: T(0, 0, .16, .3, .33, .15, .42, -.2, .88, 0), bodyY: T(0, 0, .36, 0, .44, -.34, .66, -.34, .88, -.12),
+    armF: T(0, 1.4, .07, 1.6, .16, 1.3, .27, 2.6, .335, 3.1, .375, 1.7, .41, .6, .5, .4, .66, .5, .88, .55), elbF: T(0, .8, .07, 1.0, .16, 1.7, .28, 1.0, .335, .7, .39, .1, .66, .3, .88, 1.35), spF: T(0, 0, .3, -.12, .6, -.12, .88, 0), aS: T(0, 0, .34, 0, .39, .15, .55, 0), gF: T(0, 0, .28, .1, .335, .4, .39, 1.0, .55, .7, .7, 0), armB: T(0, 1.2, .07, 1.6, .16, 1.3, .27, 2.6, .335, 3.05, .38, 1.65, .42, .6, .66, .5, .88, .75), elbB: T(0, .8, .07, 1.0, .16, 1.7, .28, 1.0, .335, .7, .4, .15, .66, .4, .88, 1.3), spB: T(0, 0, .3, -.12, .6, -.12, .88, .1),
+    fNx: T(0, .2, .06, .1, .16, .22, .28, .12, .335, -.12, .41, .38, .7, .4, .88, .36), fNy: T(0, .3, .06, .3, .15, .56, .26, .5, .335, .3, .43, .04, .47, 0), fFx: T(0, -.2, .06, -.15, .16, .12, .28, -.05, .335, -.4, .41, -.34, .7, -.36, .88, -.36), fFy: T(0, .2, .06, .24, .15, .52, .26, .46, .335, .36, .43, .06, .47, 0), fP: T(0, -.5, .33, -.6, .44, 0), hF: T(0, 0, .42, 0, .48, .7, .7, .7, .88, .45) } },
+  atk_c_up: { ...A, dur: .62, step: 50, hop: -580, sq: .16, sfx: "punch", hits: [{ t0: .05, t1: .32, reach: 98, back: 42, y0: 178, y1: 25, kind: "launch", wide: true }], keys: {
+    spin: T(0, 0, .06, .2, .2, 3.9, .31, 6.0, .37, TAU, .62, TAU), twistU: T(0, -.5, .1, .3, .3, .4, .62, 0), lean: T(0, .45, .07, .1, .16, -.15, .36, -.22, .62, .1), arch: T(0, .2, .1, -.25, .3, -.35, .42, -.3, .62, 0), headRot: T(0, .1, .12, -.35, .38, -.35, .62, 0),
+    armF: T(0, -.4, .04, .2, .1, 1.8, .16, 2.8, .24, 3.1, .42, 3.1, .62, 1.0), elbF: T(0, 1.5, .05, 1.4, .1, .8, .16, .15, .42, .1, .62, 1.1), aS: T(0, 0, .07, 0, .14, .35, .34, .25, .46, 0), gF: T(0, .1, .07, .3, .13, .9, .34, .7, .5, 0), armB: T(0, 1.0, .1, .4, .2, -.2, .42, -.3, .62, .5), elbB: T(0, 1.5, .12, 1.4, .42, .9, .62, 1.1),
+    fNx: T(0, .16, .07, .1, .16, .32, .38, .3, .62, .16), fNy: T(0, .4, .07, .14, .16, .48, .38, .46, .62, .2), fFx: T(0, 0, .08, -.12, .18, -.2, .38, -.22, .62, -.14), fFy: T(0, .4, .08, .06, .18, .02, .38, .06, .62, .14), fP: T(0, -.3, .1, -.9, .42, -.9, .62, -.5) } },
+  atk_c_down: { ...A, dur: .6, float: .13, step: 0, sq: .1, sfx: "kick", hits: [{ t0: .23, t1: .36, reach: 84, back: 65, y0: 30, y1: -24, kind: "smash", wide: true }], keys: {
+    twistH: T(0, 0, .13, -.25, .23, .2, .4, .25, .6, 0), twistU: T(0, 0, .14, -.3, .23, .25, .4, .3, .6, 0), lean: T(0, .1, .13, -.6, .165, -.58, .23, .5, .32, .8, .42, .75, .6, .3), arch: T(0, 0, .13, -.55, .165, -.55, .23, .15, .32, .3, .42, .25, .6, .05), headRot: T(0, 0, .13, -.1, .24, 0, .42, .05, .6, 0),
+    armF: T(0, 1.2, .12, 3.1, .165, 3.15, .205, 2.0, .245, 1.0, .32, .45, .44, .42, .6, .6), elbF: T(0, 1.1, .12, .6, .2, .05, .42, 0, .6, 1), aS: T(0, 0, .2, 0, .26, .3, .42, .25, .52, 0), gF: T(0, 0, .13, .25, .24, .9, .4, .6, .52, 0), armB: T(0, .8, .12, 2.0, .165, 2.0, .24, -.2, .34, -.7, .42, -.7, .6, .5), elbB: T(0, 1, .13, .4, .24, .5, .6, 1), spB: T(0, 0, .13, .4, .3, .4, .6, 0),
+    fNx: T(0, .16, .13, -.24, .165, -.24, .24, -.1, .34, -.12, .44, -.1, .6, .14), fNy: T(0, .2, .13, .34, .24, .4, .34, .44, .44, .38, .6, .2), fFx: T(0, -.16, .13, -.42, .24, -.42, .34, -.46, .44, -.4, .6, -.14), fFy: T(0, .16, .13, .42, .24, .4, .34, .44, .44, .4, .6, .14), fP: T(0, -.5, .13, -.9, .3, -.4, .6, -.5) } },
+  // ... and Camila's off a run: a leap like Rose's, the fist drawn back over her shoulder at the top and thrown down through them as she lands
+  atk_c_leap: { ...A, dur: .84, step: 330, hop: -640, dive: [.3, 900], slide: .2, sq: .12, sfx: "whoosh", sfx2: [.3, "kick"], hits: [{ t0: .32, t1: .48, reach: 112, back: 10, y0: 155, y1: -40, kind: "haymaker", wide: true }], keys: {
+    twistH: T(0, 0, .14, -.6, .27, -.7, .34, .45, .6, .5, .84, 0), twistU: T(0, 0, .15, -.65, .28, -.75, .35, .5, .6, .55, .84, 0), lean: T(0, .35, .1, .1, .22, -.25, .28, -.25, .35, .8, .46, .9, .62, .8, .84, .22), arch: T(0, 0, .12, -.25, .28, -.45, .36, .25, .62, .2, .84, 0), headRot: T(0, 0, .2, .1, .37, -.25, .62, -.2, .84, 0), bodyY: T(0, -.1, .1, 0, .34, 0, .42, -.36, .62, -.36, .84, -.12),
+    armF: T(0, .5, .06, -.4, .15, 1.9, .24, 2.75, .28, 2.75, .325, 1.6, .37, 1.2, .46, 1.12, .62, 1.12, .84, .55), elbF: T(0, 1.35, .06, 1.2, .15, 1.7, .28, 1.85, .33, 0, .5, .05, .62, .4, .84, 1.35), spF: T(0, 0, .2, .35, .28, .35, .35, 0, .84, 0), aS: T(0, 0, .28, 0, .33, .35, .46, .2, .6, 0), gF: T(0, 0, .15, .2, .28, .5, .33, 1.1, .5, .85, .66, .1, .76, 0), armB: T(0, .8, .1, 1.4, .27, 1.75, .35, -.6, .5, -.85, .62, -.75, .84, .75), elbB: T(0, 1.3, .12, .4, .28, .3, .36, .8, .62, .8, .84, 1.3), spB: T(0, 0, .35, .35, .62, .3, .84, .1),
+    fNx: T(0, .3, .1, .3, .22, .2, .3, .02, .39, .42, .64, .42, .84, .36), fNy: T(0, 0, .1, .4, .24, .42, .32, .3, .4, 0), fFx: T(0, -.3, .1, -.4, .24, -.46, .31, -.42, .4, -.38, .64, -.38, .84, -.36), fFy: T(0, 0, .1, .2, .24, .38, .32, .3, .41, 0), fP: T(0, 0, .1, -.7, .3, -.6, .41, 0), hF: T(0, 0, .4, .2, .45, .85, .64, .8, .84, .45) } } });
+  AIR_UP.add("atk_r_up").add("atk_c_up"); RUN_STAG.kinds.add("atk_c_leap"); }
 const OWN_ANIMS = {                                  // ... except where one of them has her own: Camila's two hooks reach right out, the elbow near straight and the arm stretched a little like the jab (the user, 2026-10-20: her "basic punch is not really extending much")
   camila: { hooks: {
     armF: [[0, .55], [.05, .75], [.1, 1.42], [.17, 1.36], [.25, .7], [.5, .55]], elbF: [[0, 1.35], [.05, 1.55], [.1, .22], [.17, .3], [.25, 1.3], [.5, 1.35]], aS: [[0, 0], [.07, .04], [.1, .2], [.17, .17], [.22, 0], [.5, 0]],
@@ -8827,7 +9110,7 @@ function castBerry(q) {
         b.vx = T.speed * b.dir;
         if ((mv === "hop" || mv === "pogo" || mv === "breach") && b.onGround && (b.hopT -= dt) <= 0) { b.hopT = mv === "pogo" ? .55 : .85; b.vy = -(T.hop || 380); b.onGround = false; b.sq = .25; b.sqv = 0; }
       } else if (a === "attack") {
-        b.atk = t < A.wind ? "wind" : t < A.wind + A.go ? "go" : null;
+        const W = windOf(b, A); b.atk = t < W ? "wind" : t < W + A.go ? "go" : null;
         if (b.atk === "go" && !b.vGo) { b.vGo = true;   // (the move itself: a dash, a leap, a step in; what it throws or hits isn't made here)
           if (A.land || T.atk === "leap") { b.vy = -(T.leapV || 680); b.onGround = false; b.vx = b.dir * 240; }
           else if (["lunge", "roll", "bite", "flop"].includes(T.atk)) { b.vx = b.dir * (T.dash || (T.atk === "bite" ? 300 : 420)); if (T.atk === "lunge") { b.vy = -120; b.onGround = false; } } }
@@ -13269,7 +13552,7 @@ function updatePlayer(dt) {
     if (lv >= 1 && control) { if (nrgOut(p) && !(teamChargeOK(p) && lv >= 3)) heroNo(p, "TOO TIRED"); else startCombo(p, lv); }   // (worn out: only the team charge's throw)
   }
   if (atkBuf > 0 && control && nrgOut(p) && p.atkT < 0 && !p.combo) { atkBuf = 0; if (!teamChargeOK(p)) heroNo(p, "TOO TIRED"); }   // (no energy left: no blows; at full size, holding it still winds up the team charge)
-  const SET = cat ? null : (p === player && KIT.giantSet(p)) || setOf(p.rig.spec);   // (a grown weapon: that size's moves)
+  const SET = cat ? null : (p === player && KIT.giantSet(p)) || atkSet(p) || setOf(p.rig.spec);   // (a grown weapon: that size's moves)
   p.tcLv = p === player && teamChargeOK(p) ? (p.chargeT > 0 ? p.chargeLv || 0 : (p.combo && p.combo.team) || 0) : 0; { const TP = (((KIT.GIANT_SETS[wpnKind(p)] || [])[3] || {}).tcPoses) || ["gg4_tc1", "gg4_tc2"]; p.tcPose = p.tcLv >= 2 ? TP[1] : p.tcLv >= 1 ? TP[0] : null; }   // (the team charge: its stage)
   if (upPend >= 0 && control && !p.upUsed && p.atkT >= 0 && p.atkT < UPW + .02 && time - atkPressT < UPW && !p.solo && !p.combo && (p.atkIdx || 0) === 0) { p.atkT = -1; p.atkKind = null; atkBuf = feelBuf(); }   // attack, then ↑ just after: that first swing becomes the up attack
   const sw = !!p.dive;                     // (in the deep's water: your combos as on the ground, any time; ↑ ↓ only swim. The user, 2026-10-24: "combat in the water doesn't work well. it feels like you have touch s platform or land to attack": it was the air's, one combo till you landed)
@@ -13293,10 +13576,10 @@ function updatePlayer(dt) {
       else if (p.atkT < 0 && upAtk && SET.upChain && p.onGround && !sw && upLate(p)) { atkBuf = 0; jumpBuf = 0; upPend = -1; p.upUsed = true; upHopStart(p); }   // ↑ + attack again just after the launcher, the one launched still up there: the crouch and jump up after it (the user, 2026-10-28: "if they press up and attack a second time ... jumps up with the enemy")
       else if (p.atkT < 0 && upAtk && SET.up) { atkBuf = 0; jumpBuf = 0; upPend = -1; p.upUsed = true; const fresh = upFresh(), air = !p.onGround, hop = KIT.STRIKES[SET.up].hop;
         if (air && feelMove().upCoil && feelMove().upCoilFrames > 0) { p.chain = null; p.upCoil = { t: 0, T: feelMove().upCoilFrames / 60, kind: SET.up, fresh }; p.vy = Math.min(Math.max(p.vy, -120), 60); }   // (MOVEMENT: the coil first, 2026-10-31)
-        else if (air || !SET.upChain) { p.chain = null; startStrike(p, air ? SET.up : GROUND_UP[SET.up] || SET.up); p.solo = true; if (air) p.vy = upPush(p, SET.up, fresh); }   // (in the air it lifts you too)
+        else if (air || !SET.upChain) { p.chain = null; startStrike(p, air ? SET.up : SET.launch || GROUND_UP[SET.up] || SET.up); p.solo = true; if (air) p.vy = upPush(p, SET.up, fresh); }   // (in the air it lifts you too)
         else { p.chain = { kind: "up", list: SET.upChain, needHit: true }; startStrike(p, SET.upChain[0], 0); } }   // on the ground: the launcher, the first of three
       else if (p.atkT < 0 && p.onGround && held.down) { atkBuf = 0; p.chain = null; startStrike(p, "slide"); p.slideOn = true; }   // ↓ then attack: the slide
-      else if (p.atkT < 0 && p.onGround && !sw && p.sprint && Math.abs(p.vx) > 300) { atkBuf = 0; p.chain = null; const k = runAtkOf(p.rig.spec); startStrike(p, k); p.solo = true; runAttack(p, k); }   // at a sprint: the running attack
+      else if (p.atkT < 0 && p.onGround && !sw && p.sprint && Math.abs(p.vx) > 300) { atkBuf = 0; p.chain = null; const k = atkRun(p) || idea("runin") && p === player && p.rig.hm && RUN_IN[p.rig.id] || runAtkOf(p.rig.spec); startStrike(p, k); p.solo = true; runAttack(p, k); }   // at a sprint: the running attack
       else if (p.atkT < 0) { atkBuf = 0; const fwd = !!(held.left || held.right), air = !p.onGround && !sw, kind = air ? (fwd ? "air2" : "air1") : (fwd ? "B" : "A");
         const L = (air ? (fwd ? SET.air2 : SET.air1) : (fwd ? SET.groundB : SET.ground)) || list, again = p.chain && p.chain.kind === kind && time - (p.lastStrikeT ?? -9) < .3 && (!p.chain.needHit || p.chainHit);
         const nx = again && (p.lastIdx ?? 0) + 1 < L.length ? (p.lastIdx ?? 0) + 1 : 0;
@@ -13319,6 +13602,7 @@ function updatePlayer(dt) {
     if (S.stepIn && pa < S.stepIn[0] && p.atkT >= S.stepIn[0] && p.onGround) { p.vx = p.face * S.stepIn[1]; dust(p.x, p.y, 3, -p.face); }   // (a step in partway through: the jab loads up first)
     if (S.whoosh != null && pa < S.whoosh && p.atkT >= S.whoosh && p === player && fxS(FEEL.crunch)) SFX.w8whoosh(S.w8 && S.w8.heavy);
     else if (S.whoosh == null && !cat && wszOn(p)) { const g = KIT.giantOf(p), tw = wszAt(S, g); if (tw > 0 && pa < tw && p.atkT >= tw) SFX.w8whoosh(S.dur >= .7, g); }   // (the picks: a grown weapon's blow, its sized whoosh)   // (WEIGHT: the swing's whoosh as the wind-up ends, so whoosh and impact are two beats)
+    if (S.push && pa < S.push[0] && p.atkT >= S.push[0] && !p.onGround && !p.swim && !p.dive) { p.vx = p.face * S.push[1]; if (S.push[2]) p.vy = Math.min(p.vy, S.push[2]); }   // (the new attacks: carried on as the gather ends)
     if (S.dive && pa < S.dive[0] && p.atkT >= S.dive[0] && !p.onGround) { p.vy = Math.max(p.vy, S.dive[1]); if (S.diveStill) p.vx = 0; }   // dives drop onto the enemy (the charged tackle's: straight down)
     if (S.quake && pa < S.quake[0] && p.atkT >= S.quake[0] && p.onGround) quakeFx(p, S.quake[1]);   // (a grown weapon into the ground)
     if (S.fling && pa < S.fling && p.atkT >= S.fling) teamFling(p);   // (the team punch: the team flung on off it)
@@ -13328,10 +13612,10 @@ function updatePlayer(dt) {
     else if (p.combo) {                         // charged combo: each part rolls into the next, as many parts as the charge
       if (p.atkT >= (S.chain ?? S.dur)) { const c = p.combo; if (++c.idx < c.level) startMove(p, c.list[c.idx]); else { p.combo = null; p.atkT = -1; } }
     } else if (cat && p.atkIdx === 0 && p.queued && p.atkT >= (S.chain ?? S.dur)) startMove(p, (KIT.CAT_GROUND.includes(p.atkKind) ? KIT.CAT_GROUND : KIT.CAT_AIR)[1], 1);
-    else if (!cat && p.queued && p.chain && p.atkT >= (p.chain.kind === "up" && p.atkIdx === 1 ? Math.min(S.chain ?? S.dur, .3) : S.chain ?? S.dur) && p.chain.list[p.atkIdx + 1] && (!p.chain.needHit || p.chainHit)) {
+    else if (!cat && p.queued && p.chain && p.atkT * (idea("follow") && p.rig.hm && (!S.hits || !S.hits.length || p.atkT >= S.hits[S.hits.length - 1].t1) ? 1.15 : 1) >= (p.chain.kind === "up" && p.atkIdx === 1 ? Math.min(S.chain ?? S.dur, .3) : S.chain ?? S.dur) && p.chain.list[p.atkIdx + 1] && (!p.chain.needHit || p.chainHit)) {
       if (p.chain.kind === "up" && p.atkIdx === 0 && p.onGround && !p.combo) { p.atkT = -1; p.atkKind = null; p.queued = false; upHopStart(p); }   // (up after the launched one: a crouch and a jump first, UPHOP)
       else startStrike(p, p.chain.list[p.atkIdx + 1], p.atkIdx + 1); }   // queued: on into the next of this combo (after the jump up, while still up there)
-    else if (p.atkT >= S.dur || (p === player && !cat && !p.queued && p.onGround && S.hits && S.hits.length && p.atkT > S.hits[S.hits.length - 1].t1 + feelCancelAt() && (held.left || held.right || jumpBuf > 0))) {   // (its last blow landed: a move off, or a jump, ends what's left of its follow-through. The user, 2026-10-25: "feels like delayed when the player thinks they can move again")
+    else if (p.atkT >= S.dur || (p === player && !cat && !p.queued && p.onGround && S.hits && S.hits.length && p.atkT > S.hits[S.hits.length - 1].t1 + feelCancelAt() * (idea("follow") && p.rig.hm ? .4 : 1) && (held.left || held.right || jumpBuf > 0))) {   // (its last blow landed: a move off, or a jump, ends what's left of its follow-through. The user, 2026-10-25: "feels like delayed when the player thinks they can move again")
       if ((cat ? p.atkIdx === 0 : p.chain && p.atkIdx < p.chain.list.length - 1) && !p.solo) { p.lastStrikeT = time; p.lastIdx = p.atkIdx; } p.atkT = -1; p.solo = false; }
   }
   const attacking = p.atkT >= 0, MV = attacking && p.atkKind ? (cat ? KIT.CAT_MOVES[p.atkKind] : KIT.STRIKES[p.atkKind]) : null;
@@ -13396,6 +13680,8 @@ function updatePlayer(dt) {
   if (MV && !p.onGround) { const hit = !!p.strikeLanded, ag = (MV.grav ?? .55) * MO.airStrikeGrav;   // (a strike in the air: held up a little. MOVEMENT: a whiff falls at the whiff gravity, only a blow that lands holds you;
     g *= upR ? (p.vy < 0 && !hit ? 1 : ag) : MO.whiffOn && !hit ? MO.whiffGrav : ag;
     if (upR && hit && p.vy < 0 && p.upTop != null) p.vy = Math.max(p.vy, -Math.sqrt(2 * GRAV * WEIGHT * MO.weight * ag * Math.max(0, p.y - p.upTop))); }   // (a hit on the way up: the hang from there, and no higher than the top)   //  the air up attack rises at full gravity, its hang only at the top or once it's hit)
+  if (p.onGround) p.floatN = 0; else if (MV && MV.float && p.atkT < MV.float && (p.floatOn || (p.floatN || 0) < 3)) { g *= .25; if (p.vy > 60) p.vy = approach(p.vy, 60, 3600 * dt); if (!p.floatOn) { p.floatOn = true; p.floatN = (p.floatN || 0) + 1; } } if (!MV || !MV.float || p.atkT >= MV.float) p.floatOn = false; p.landSoon = false; if (MV && MV.float && !p.onGround && p.vy > 200) { const y1 = p.y + p.vy * .08, gy = groundAt(p.x); p.landSoon = (gy !== null && y1 >= gy) || PLATFORMS.some(q => p.x >= q.x && p.x <= q.x + q.w && q.y >= p.y - 2 && q.y <= y1); }   // (landSoon: her feet come down under her just before she lands)
+    // (the new attacks: held up while she gathers, three times a jump at most)
   if (p.onGround) p.hangLeft = HANG_AIR; else if (p.hangT > 0 && p.atkT >= 0 && (p.hangLeft ?? HANG_AIR) > 0) { g *= MO.hang; p.hangLeft = (p.hangLeft ?? HANG_AIR) - dt; p.vy = Math.min(p.vy, 160); }   // (an air combo's blow: nearly frozen there, up to HANG_AIR a jump)
   p.hangT = Math.max(0, (p.hangT || 0) - dt);
   p.vy = Math.min(p.vy + (p.swim || p.dive ? 0 : g) * dt, MV && MV.dive ? 1300 : 1150);   // (swimming: the water holds you up)
@@ -13744,11 +14030,12 @@ function trailDraw(T) {
   let k = 0; const fist = !T.S[0].b, put = (a, b, age) => { a.toArray(T.pos, k * 6); b.toArray(T.pos, k * 6 + 3); T.u[2 * k] = T.u[2 * k + 1] = clamp(age / life, 0, 1); T.e[2 * k] = fist ? 1 : .0; T.e[2 * k + 1] = 1; k++; };
   const pts = []; for (let i = 0; i < n - 1; i++) for (let j = 0; j < TRAIL_SUB; j++) pts.push([i, j / TRAIL_SUB]); pts.push([n - 2, 1]);
   const at = (i, t, key) => { const P = T.S, g = q => P[clamp(q, 0, n - 1)][key]; return crInt(g(i - 1), g(i), g(i + 1), g(i + 2), t, key === "a" ? _ta : _tb); };
-  const cs = fist ? pts.map(([i, t]) => at(i, t, "a").clone()) : null;
+  const cs = fist ? pts.map(([i, t]) => at(i, t, "a").clone()) : null; let nx = 0, ny = 1;
   pts.forEach(([i, t], m) => { const age = time - lerp(T.S[i].t, T.S[i + 1].t, t);
     if (!fist) { at(i, t, "a"); at(i, t, "b"); put(_ta, _tb, age); return; }
-    const c = cs[m], p0 = cs[Math.max(0, m - 1)], p1 = cs[Math.min(cs.length - 1, m + 1)], dx = p1.x - p0.x, dy = p1.y - p0.y, d = Math.hypot(dx, dy) || 1, w = (T.w || FIST_W) * Math.pow(1 - clamp(age / life, 0, 1), .6);
-    put(_ta.set(c.x + dy / d * w, c.y - dx / d * w, c.z), _tb.set(c.x - dy / d * w, c.y + dx / d * w, c.z), age); });
+    const c = cs[m], p0 = cs[Math.max(0, m - 1)], p1 = cs[Math.min(cs.length - 1, m + 1)], dx = p1.x - p0.x, dy = p1.y - p0.y, d = Math.hypot(dx, dy), fl = d / (Math.hypot(d, p1.z - p0.z) || 1), w = (T.w || FIST_W) * Math.pow(1 - clamp(age / life, 0, 1), .6) * clamp(Math.min(fl * 2, d / .06), .12, 1);
+    let ux = nx, uy = ny; if (d > 1e-4) { ux = dy / d; uy = -dx / d; if (ux * nx + uy * ny < 0) { ux = -ux; uy = -uy; } } const q = m ? .35 * fl : 1; nx += (ux - nx) * q; ny += (uy - ny) * q; const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;   // (its way across eased along it, never flipped: where a fist turned back, or went round toward us, the ribbon spun on itself into a star beside her hand, 2026-12-22)
+    put(_ta.set(c.x + nx * w, c.y + ny * w, c.z), _tb.set(c.x - nx * w, c.y - ny * w, c.z), age); });
   T.geo.attributes.position.needsUpdate = T.geo.attributes.u.needsUpdate = T.geo.attributes.e.needsUpdate = true; T.geo.setDrawRange(0, (k - 1) * 6);
 }
 const swordOn = () => !!(player && player.rig && player.rig.prop && player.rig.prop.kind === "sword");
@@ -13764,7 +14051,7 @@ function syncSwingTrail() {
     if (sword) { U.cA.value.set(P.fill || "#f32782"); U.cB.value.set(P.main || "#fff7c0"); } else if (gold) { U.cA.value.set(P.fill || "#fc0000").lerp(new THREE.Color(P.main || "#ffde00"), .38); U.cB.value.copy(U.cA.value); } else { U.cA.value.set("#ff5fb4"); U.cB.value.set("#ff5fb4"); } } });
   const S = p.atkT >= 0 && p.atkKind ? KIT.STRIKES[p.atkKind] : null, on = !!S && !p.dead && !transit && hitsNow(p).some(h => p.atkT >= h.t0 - .05 && p.atkT <= h.t1 + .02);   // (only through the blows themselves)
   if (on && sword) { pr.inner.updateWorldMatrix(true, false); trailPush(swingTr[0], pr.inner.localToWorld(_ta.set(.14, 0, 0)), pr.inner.localToWorld(_tb.set(1.2, 0, 0))); }
-  else if (!sword) r.hands.forEach((h, i) => { h.updateWorldMatrix(true, false); h.localToWorld(_tc.set(0, -.07, 0)); const T = swingTr[i], L = T.last;   // fists: the one that's punching (flying), not the one held back
+  else if (!sword) hmHands(r).forEach((h, i) => { h.updateWorldMatrix(true, false); hmFist(r, h, _tc); const T = swingTr[i], L = T.last;   // fists: the one that's punching (flying), not the one held back
     if (!L) { T.last = { p: _tc.clone(), t: time }; return; } if (L.t === time) return;
     const v = _tc.distanceTo(L.p) / (time - L.t); L.p.copy(_tc); L.t = time; if (on && v > 4.5) T.hot = time;
     if (on && time - (T.hot ?? -9) < .035) trailPush(T, _tc, null); });   // (a beat on past the fastest of it, so the head isn't cut off)
@@ -14436,7 +14723,8 @@ function shotHandPx(p, u) {                           // where it comes from: th
   if (pr && pr.kind === "gauntlet") { o = gi || pr.fist; if (gi) { x = 0; y = 0; } }
   else if (pr && pr.kind === "sword" && pr.inner) { o = pr.inner; x = (u ?? .6) * (pr.L || .9); y = 0; }
   if (!o) return { x: p.x + p.face * 46, y: p.y - ((r && r.heightPx) || 92) * .6, z: (p.z || 0) + .3 };
-  o.updateWorldMatrix(true, false); _shV.set(x, y, 0); o.localToWorld(_shV); return { x: _shV.x / S, y: GROUND - _shV.y / S, z: _shV.z };
+  if (r.hm && pr.kind === "gauntlet") { o = r.hm.B.handL; o.updateWorldMatrix(true, false); hmFist(r, o, _shV); } else { o.updateWorldMatrix(true, false); _shV.set(x, y, 0); o.localToWorld(_shV); }
+  return { x: _shV.x / S, y: GROUND - _shV.y / S, z: _shV.z };
 }
 function shotReach(x, dir, L) { let d = 0; while (d < L) { const n = Math.min(L, d + 40), x2 = x + dir * n; if (x2 < 0 || x2 > WORLD || walled(x, x2)) break; d = n; } return Math.max(40, d); }   // (as far as it gets before a wall or the room's end)
 function shotHit(b, e, dir) {                         // one of its blows landing on e (your blow, its level's extra on it)
@@ -21261,24 +21549,31 @@ function buildSkyland(k = 0, seed = k) {
   const balus = [], lamps = [], flags = [];
   spans.forEach(([a, b]) => {
     const pieces = []; let pa = a;
-    [...new Set([...(W.on ? [0, WORLD] : []), ...PROFILE.map(q => q[0])])].sort((u, v) => u - v).forEach(sx => { if (sx > a && sx < b) { pieces.push([pa, sx]); pa = sx; } }); pieces.push([pa, b]);   // (a stitched world's: a block ends at the screen's edge, and the next screen's begins there)
+    [...new Set([...(W.on ? [0, WORLD] : []), ...groundXs(ST)])].sort((u, v) => u - v).forEach(sx => { if (sx > a && sx < b) { pieces.push([pa, sx]); pa = sx; } }); pieces.push([pa, b]);   // (a stitched world's: a block ends at the screen's edge, and the next screen's begins there)
     const sl0 = (u, v) => Math.abs((groundAt(u + 1) ?? 0) - (groundAt(v - 1) ?? 0)) > 2, P2 = !W.on ? pieces : pieces.flatMap(([u, v]) =>   // (sloping up to the edge: a short block at the edge's own height, so the screens beside each other meet level; the rest as before)
       u === 0 && v > 280 && sl0(u, v) ? [[0, 140], [140, v]] : v === WORLD && v - u > 280 && sl0(u, v) ? [[u, WORLD - 140], [WORLD - 140, WORLD]] : [[u, v]]);
+    const joined = groundRuns(pieces, x => W.on && (x === 0 || x === WORLD)).filter(r => r[2]);   // (a slope and the flats beside it: one dock that ramps, its deck, stone and trim running up it. It was flat blocks with a step between, and you walked up through the air)
+    joined.forEach(([ra, rb]) => { const P = groundPts(ra, rb);
+      const tg = groundSlab(P, -3.5, 3.5, .005, -.05), tp = tg.attributes.position, tu = tg.attributes.uv; for (let i = 0; i < tu.count; i++) tu.setXY(i, (tp.getX(i) + W.ox) / 1.3, (3.5 - tp.getZ(i)) / 1.3);   // (the tiles in step with the world's)
+      scene.add(new THREE.Mesh(tg, mTile)); scene.add(mk(groundSlab(P, -3.502, 3.502, 0, -.3), null, { mat: mTrim, ol: 0 }));
+      scene.add(new THREE.Mesh(groundSlab(P, -3.55, 3.55, -.3, -3.6), mStone)); scene.add(mk(groundSlab(P, 3.43, 3.73, -.32, -.52), null, { mat: mTrim, ol: 0 }));
+      scene.add(mk(groundSlab([[ra + 6, groundAt(ra + 6)], ...P.slice(1, -1).filter(([x]) => x > ra + 6 && x < rb - 6), [rb - 6, groundAt(rb - 6)]], -3.28, -3.12, 1.01, .89), null, { mat: mTrim, ol: 0 })); });
     P2.forEach(([pa, pb]) => {
+      const inR = joined.some(([ra, rb]) => pa >= ra && pb <= rb), tyAt = x => inR ? Y(groundAt(x / S) ?? GROUND) : ty;
       const atEdge = W.on && pa === 0 ? groundAt(1) : W.on && pb === WORLD ? groundAt(WORLD - 1) : null;
       const pw = (pb - pa) * S, cx = X((pa + pb) / 2), ty = Y((atEdge ?? groundAt((pa + pb) / 2)) ?? GROUND);
-      scene.add(at(mk(new THREE.BoxGeometry(pw, .3, 7), null, { mat: mTrim, ol: 0 }), cx, ty - .15, 0)); tileTop(cx, ty, pw);
-      scene.add(at(new THREE.Mesh(new THREE.BoxGeometry(pw - .02, 3.3, 7.1), mStone), cx, ty - 1.95, 0));
-      scene.add(at(mk(new THREE.BoxGeometry(pw, .2, .3), null, { mat: mTrim, ol: 0 }), cx, ty - .42, 3.58));
-      scene.add(at(new THREE.Mesh(new THREE.BoxGeometry(pw * .84, .9, 6), mStoneD), cx, ty - 4.05, 0));      // the stepped underside
+      if (!inR) { scene.add(at(mk(new THREE.BoxGeometry(pw, .3, 7), null, { mat: mTrim, ol: 0 }), cx, ty - .15, 0)); tileTop(cx, ty, pw);
+        scene.add(at(new THREE.Mesh(new THREE.BoxGeometry(pw - .02, 3.3, 7.1), mStone), cx, ty - 1.95, 0));
+        scene.add(at(mk(new THREE.BoxGeometry(pw, .2, .3), null, { mat: mTrim, ol: 0 }), cx, ty - .42, 3.58)); }
+      scene.add(at(new THREE.Mesh(new THREE.BoxGeometry(pw * .84, inR ? 2.4 : .9, 6), mStoneD), cx, ty - (inR ? 3.3 : 4.05), 0));      // the stepped underside
       scene.add(at(new THREE.Mesh(new THREE.BoxGeometry(pw * .6, .9, 4.6), mStone), cx, ty - 4.95, 0));
       scene.add(at(new THREE.Mesh(new THREE.ConeGeometry(Math.min(pw * .3, 3), 2.4, 6), mStoneD).rotateX(Math.PI), cx, ty - 6.6, 0));
-      for (const x of W.gridIn(2.3, X(pa) + 1.2, X(pb) - .9)) { const m = new THREE.Mesh(archG, mArch); at(m, x, ty - 1.75, 3.56); scene.add(m); }
-      for (const x of W.gridIn(.55, X(pa) + .3, X(pb) - .2)) balus.push([x, ty, -3.2]);
-      if (pw > 3) scene.add(at(mk(new THREE.BoxGeometry(pw - .3, .12, .16), null, { mat: mTrim, ol: 0 }), cx, ty + .95, -3.2));
-      for (const sl of W.steps(8, 11, -(X(pa) + 2), X(pb) - 1.5 - WX, 2401)) lamps.push([sl.x, ty]);
-      if (pw > 6 && rng() < .7) flags.push([X(pa) + R(1.5, pw - 1.5), ty, rng() < .5]);
-      for (const sl of W.steps(9, 15, -(X(pa) + 3), X(pb) - 2 - WX, 2402)) inSlot(sl, x => { const n = 1 + Math.floor(rng() * 3), z = R(-2.7, -2.1);
+      for (const x of W.gridIn(2.3, X(pa) + 1.2, X(pb) - .9)) { const m = new THREE.Mesh(archG, mArch); at(m, x, tyAt(x) - 1.75, 3.56); scene.add(m); }
+      for (const x of W.gridIn(.55, X(pa) + .3, X(pb) - .2)) balus.push([x, tyAt(x), -3.2]);
+      if (pw > 3 && !inR) scene.add(at(mk(new THREE.BoxGeometry(pw - .3, .12, .16), null, { mat: mTrim, ol: 0 }), cx, ty + .95, -3.2));
+      for (const sl of W.steps(8, 11, -(X(pa) + 2), X(pb) - 1.5 - WX, 2401)) lamps.push([sl.x, tyAt(sl.x)]);
+      if (pw > 6 && rng() < .7) { const fx = X(pa) + R(1.5, pw - 1.5); flags.push([fx, tyAt(fx), rng() < .5]); }
+      for (const sl of W.steps(9, 15, -(X(pa) + 3), X(pb) - 2 - WX, 2402)) inSlot(sl, x => { const n = 1 + Math.floor(rng() * 3), z = R(-2.7, -2.1), ty = tyAt(x);
         for (let i = 0; i < n; i++) { const s = R(.55, .8), c = mk(new THREE.BoxGeometry(s, s, s), null, { mat: mCrate, ol: .02 }); at(c, x + i * .7, ty + s / 2 + (i === 2 ? .7 : 0), z); c.rotation.y = R(-.2, .2); scene.add(c); }
         if (rng() < .6) scene.add(at(mk(new THREE.CylinderGeometry(.3, .3, .8, 12), null, { mat: mWood, ol: .02 }), x - .8, ty + .4, z + .3)); });
     });
@@ -23682,32 +23977,35 @@ function buildBeach(k = 0, seed = k) {
   const sky = new THREE.Mesh(new THREE.PlaneGeometry(150, 36), new THREE.MeshBasicMaterial({ map: waveSkyTex(k), fog: false })); at(sky, WX / 2, 12, -80); if (hi) { sky.scale.set(2.9, 4.06, 1); sky.position.set(WX / 2, seaY + 54, -265); } scene.add(sky); keep.add(sky);   // (up on the bluff, back behind the far sea, as big to the eye as ever)
   // the sand, and its slope down into the sea; the foam running up and back
   const lo = ST.cove ? X(ST.ground[2][0]) + 1.5 : -8;   // (the hidden cove: its pool at the left, the sand only from the slope on, nothing growing in the water)
-  if (ST.cove) { const xs = X(ST.ground[1][0]), xe = X(ST.ground[2][0]), bed = Y(GROUND + ST.ground[1][1]), a = Math.atan2(-bed, xe - xs), L = Math.hypot(xe - xs, bed) + .3;
+  if (ST.cove && SOFT_RAMPS) scene.add(mk(groundSlab(groundPts(-1600, WORLD + 1400), -9, 5, 0, 0, Y(GROUND + ST.ground[1][1]) - 6), null, { mat: mSand, ol: 0 }));   // (the pool's bed, its bank and the beach: one piece)
+  else if (ST.cove) { const xs = X(ST.ground[1][0]), xe = X(ST.ground[2][0]), bed = Y(GROUND + ST.ground[1][1]), a = Math.atan2(-bed, xe - xs), L = Math.hypot(xe - xs, bed) + .3;
     scene.add(at(mk(new THREE.BoxGeometry(WX + 35 - xe, 6, 14), null, { mat: mSand, ol: 0 }), (xe + WX + 35) / 2, -3, -2));
     scene.add(at(mk(new THREE.BoxGeometry(xs + 40, 6, 14), null, { mat: mWet, ol: 0 }), (xs - 40) / 2, bed - 3, -2));   // the pool's sandy bed
     const w = mk(new THREE.BoxGeometry(L, 6, 14), null, { mat: mWet, ol: 0 }); w.rotation.z = a; at(w, (xs + xe) / 2 + 3 * Math.sin(a), bed / 2 - 3 * Math.cos(a), -2); scene.add(w); }
   else if (ST.tut) {                                 // the tutorial's: the ground as it is, a piece at a time (its gaps open, C2's bluff, the bluff under every room up on it)
     const mBl = toon("#c9965e"), mBlD = toon("#9c6b42"), mCl = toon("#8a8279"), cuts = new Set([-900, WORLD + 900]), GP = ST.tbridge ? ST.gaps || [] : GAPS;   // (GP: B7's gap even once it's bridged)
     const KB = levelKit(), KF = [], KS = [], lerpPts = (P, x) => { if (x <= P[0][0]) return P[0][1]; for (let k = 1; k < P.length; k++) if (x <= P[k][0]) { const [x0, y0] = P[k - 1], [x1, y1] = P[k]; return x1 - x0 < 1e-6 ? y1 : y0 + (y1 - y0) * (x - x0) / (x1 - x0); } return P[P.length - 1][1]; };   // (KB: the ground kit, only with the bluff's faces (KF) and its cliffs' sides (KS) dressed from it, once all are laid out)
-    PROFILE.forEach(q => cuts.add(q[0])); GP.forEach(([a, b]) => { cuts.add(a); cuts.add(b); });
+    groundXs(ST).forEach(x => cuts.add(x)); GP.forEach(([a, b]) => { cuts.add(a); cuts.add(b); });
     const xs = [...cuts].filter(x => x >= -900 && x <= WORLD + 900).sort((a, b) => a - b);
     const smRuns = [];                               // (a stretch with a slope in it and no sheer steps, up on the bluff: its sand and the rock under it each ONE piece, the slope's corners rounded, so no seam where the hill meets the flat, top or foot. The user, 2026-11-10: "in b3, hide the seams at the bottom and the top of the hill/ramp")
-    if (hi || ST.cliff) { let r = null; const shut = () => { if (r && r.slope && r.even) smRuns.push(r); r = null; };
+    if (SOFT_RAMPS || hi || ST.cliff) { let r = null; const shut = () => { if (r && r.slope && r.even) smRuns.push(r); r = null; };
       for (let i = 0; i + 1 < xs.length; i++) { const a = xs[i], b = xs[i + 1], m = (a + b) / 2; if (b <= a) continue;
         if (GP.some(([g0, g1]) => m > g0 && m < g1)) { shut(); continue; }
         const ga = Y(groundAt(a + .01) ?? GROUND), gb = Y(groundAt(b - .01) ?? GROUND);
+        if (SOFT_RAMPS && r && Math.abs(r.pts[r.pts.length - 1][1] - ga) > .05) shut();   // (a sheer step: a run of its own either side of it)
         if (!r) r = { a, b, slope: false, even: true, pts: [[X(a), ga]] }; else { if (Math.abs(r.pts[r.pts.length - 1][1] - ga) > .05) r.even = false; r.b = b; }
         if (Math.abs(ga - gb) > .05) r.slope = true; r.pts.push([X(b), gb]); }
       shut(); }
     const inSm = m => smRuns.some(q => m > q.a && m < q.b);
-    smRuns.forEach(q => { const P0 = q.pts.filter((p, k) => !k || Math.abs(p[0] - q.pts[k - 1][0]) > 1e-4), T = [P0[0]];   // (the corners rounded: a curve from a little before each to a little after)
-      for (let k = 1; k + 1 < P0.length; k++) { const [x0, y0] = P0[k - 1], [x1, y1] = P0[k], [x2, y2] = P0[k + 1], s0 = (y1 - y0) / (x1 - x0), s1 = (y2 - y1) / (x2 - x1);
+    smRuns.forEach(q => { const P0 = SOFT_RAMPS ? groundPts(q.a, q.b).map(([x, y]) => [X(x), Y(y)]) : q.pts.filter((p, k) => !k || Math.abs(p[0] - q.pts[k - 1][0]) > 1e-4), T = SOFT_RAMPS ? P0.slice(0, -1) : [P0[0]];   // (the corners rounded: a curve from a little before each to a little after)
+      for (let k = 1; !SOFT_RAMPS && k + 1 < P0.length; k++) { const [x0, y0] = P0[k - 1], [x1, y1] = P0[k], [x2, y2] = P0[k + 1], s0 = (y1 - y0) / (x1 - x0), s1 = (y2 - y1) / (x2 - x1);
         if (Math.abs(s0 - s1) < .01) { T.push(P0[k]); continue; } const R = Math.min(1.6, (x1 - x0) * .45, (x2 - x1) * .45);
         for (let j = 0; j <= 16; j++) { const u = j / 16, ax = x1 - R, ay = y1 - s0 * R, bx = x1 + R, by = y1 + s1 * R; T.push([(1 - u) ** 2 * ax + 2 * u * (1 - u) * x1 + u * u * bx, (1 - u) ** 2 * ay + 2 * u * (1 - u) * y1 + u * u * by]); } }
       T.push(P0[P0.length - 1]); const bot = hi ? lowY - 6 : -6, d = hi ? 5 - zb : 14, zc = hi ? (5 + zb) / 2 : -2;
       const strip = (dn, base) => new THREE.Shape([...T.map(([x, y]) => new THREE.Vector2(x, y - dn)), ...(base === undefined ? T.slice().reverse().map(([x, y]) => new THREE.Vector2(x, y - dn - .5)) : [new THREE.Vector2(T[T.length - 1][0], base), new THREE.Vector2(T[0][0], base)])]);
-      const sd = mk(new THREE.ExtrudeGeometry(strip(0), { depth: d + .06, bevelEnabled: false }), null, { mat: mSand, ol: 0 }); sd.position.z = zc - (d + .06) / 2; scene.add(sd);   // its sand, one piece
-      const rk = mk(new THREE.ExtrudeGeometry(strip(.45, bot), { depth: d, bevelEnabled: false }), null, { mat: mBl, ol: .04 }); rk.position.z = zc - d / 2; scene.add(rk); if (KB) KF.push({ a: T[0][0], b: T[T.length - 1][0], top0: Math.max(...T.map(p => p[1])) - .5, top: x => lerpPts(T, x) - .5, bot: hi ? Math.max(bot, lowY - 1.5) : bot, z: zc + d / 2 }); });   // the rock under it, one piece
+      if (!hi && !ST.cliff) { scene.add(mk(groundSlab(groundPts(q.a, q.b), zc - d / 2, zc + d / 2, 0, 0, bot), null, { mat: mSand, ol: 0 })); return; }   // (down on the beach: a dune, sand all the way through like the flat sand either side)
+      const sd = mk(SOFT_RAMPS ? groundSlab(groundPts(q.a, q.b), -.08, d + .14, 0, -.55) : new THREE.ExtrudeGeometry(strip(0), { depth: d + .06, bevelEnabled: false }), null, { mat: mSand, ol: 0 }); sd.position.z = zc - (d + .06) / 2; scene.add(sd);   // its sand, one piece
+      const rk = mk(SOFT_RAMPS ? groundSlab(groundPts(q.a, q.b), 0, d, -.22, 0, bot, true) : new THREE.ExtrudeGeometry(strip(.45, bot), { depth: d, bevelEnabled: false }), null, { mat: mBl, ol: .04 }); rk.position.z = zc - d / 2; scene.add(rk); if (KB) KF.push({ a: T[0][0], b: T[T.length - 1][0], top0: Math.max(...T.map(p => p[1])) - .5, top: x => lerpPts(T, x) - .5, bot: hi ? Math.max(bot, lowY - 1.5) : bot, z: zc + d / 2 }); });   // the rock under it, one piece
     for (let i = 0; i + 1 < xs.length; i++) { const a = xs[i], b = xs[i + 1], m = (a + b) / 2, w = (b - a) * S, cx = X(m); if (w <= 0) continue;
       if (GP.some(([g0, g1]) => m > g0 && m < g1)) { if (hi) scene.add(at(mk(new THREE.BoxGeometry(w, 6, 14), null, { mat: mSand, ol: 0 }), cx, lowY - 3, -2)); continue; }   // (open: the beach a row down)
       const top = Y(groundAt(m) ?? GROUND), raised = top > 1.5, bot = hi ? lowY - 6 : -6, d = hi ? 5 - zb : 14, zc = hi ? (5 + zb) / 2 : -2;
@@ -23725,7 +24023,7 @@ function buildBeach(k = 0, seed = k) {
           if (KB) { KS.push({ x: X(ex), sd, top: top - .5, foot: GP.some(([g0, g1]) => ex + sd * 5 > g0 && ex + sd * 5 < g1) ? (hi ? lowY : bot) : Y(groundAt(ex + sd * 10) ?? GROUND), z0: zc - d / 2, z1: zc + d / 2, clear });   // (the kit's layers along it, boulders at its foot)
             for (let k = 0; k < n * 4; k++) rng(); }   // (the same draws as the old boulders took, so all else on the beach stays where it was)
           else for (let k = 0; k < n; k++) { const r = R(.6, 1.2); scene.add(at(mk(new THREE.DodecahedronGeometry(r, 0).scale(1, 1.2, 1), null, { mat: rng() < .5 ? mRock : mRockL, ol: .04 }), X(ex) + sd * R(-.2, .3), bot + (k + .5) * (top - bot) / n, R(zb + 1, clear ? -1.8 : 4))); } }); }
-      else scene.add(at(mk(new THREE.BoxGeometry(w, 5.5, 14), null, { mat: mSand, ol: 0 }), cx, -3.25, -2)); }
+      else if (!inSm(m)) scene.add(at(mk(new THREE.BoxGeometry(w, 5.5, 14), null, { mat: mSand, ol: 0 }), cx, -3.25, -2)); }
     if (KB && (KF.length || KS.length)) scene.add(BerryClayRoom.kitBeach(THREE, { toon, mergeGeometries, layer: CLAY_CAST, kit: KB }, KF, KS));   // (the bluff from the ground kit: one piece, already clay)
   }
   else scene.add(at(mk(new THREE.BoxGeometry(WX + 70, 6, 14), null, { mat: mSand, ol: 0 }), WX / 2, -3, -2));
@@ -26687,8 +26985,9 @@ function dressGear(r, wear) {
   undressGear(r); const G = { nodes: [], mats: [], bands: [], hangs: [], hid: [], cos: [] }; r.__gear = G; r.__gearKey = JSON.stringify(wear || {}); if (!wear) return;
   const hang = piv => G.hangs.push({ piv, dir: new THREE.Vector3(0, -1, 0), dv: new THREE.Vector3(), prev: null, vel: new THREE.Vector3() });   // (the charm, the earrings: hanging and swinging)
   const put = (parent, o) => { parent.add(o); G.nodes.push(o); o.traverse(m => { if (m.isMesh && !(m.material instanceof THREE.MeshBasicMaterial)) G.mats.push(m.material); }); };
+  const tag = (o, k) => { o.userData.wear = k; return o; };   // (what it is, for the model's own fit: HM_WEAR)
   const cos = !!(wear.body && COSTUME[wear.body] && r.kind === "human"); if (cos) dressCostume(r, wear.body, G, put);   // (a costume: over all of her; what it covers waits underneath)
-  if (wear.head && ACC[wear.head] && r.head) { const E = gearFace(r); if (E) put(r.head, wear.head.startsWith("mask") ? buildMask(E, wear.head) : buildShades(E, wear.head)); }
+  if (wear.head && ACC[wear.head] && r.head) { const E = gearFace(r); if (E) put(r.head, tag(wear.head.startsWith("mask") ? buildMask(E, wear.head) : buildShades(E, wear.head), "face")); }
   const pr = r.prop, w = wear.weapon && ACC[wear.weapon];
   if (w && pr && (pr.kind === w.prop || w.prop === "any")) {
     if (pr.kind === "gauntlet" && w.prop === "any") { const piv = buildCharm(wear.weapon); piv.position.set(...CUFF_CHARM); put(pr.group, piv); hang(piv); }   // (a charm: its key ring through the gauntlet's cuff at the wrist, hanging)
@@ -26699,12 +26998,12 @@ function dressGear(r, wear) {
     else if (pr.kind === "sword" && pr.inner) { const piv = buildCharm(wear.weapon); piv.position.set(-.17, 0, 0); put(pr.inner, piv); hang(piv); } }
   if (!cos && wear.hair === "flor_maga" && r.head && r.ears && r.ears.length) {   // (the flor de maga: on her right side (+z, to you as she goes right), over her ear where the hair's pinned back; that side's locks off her face)
     const E = r.ears.find(e => e.position.z > 0) || r.ears[0], ph = wear.ears === "phones", fx = E.position.x + (ph ? .13 : -.05), fy = E.position.y + (ph ? .25 : .16), M = headMeshes(r, true);   // (headphones on: up over the cup, in front of the band)
-    const h = headHit(r, M, new THREE.Vector3(fx, fy, 3), new THREE.Vector3(0, 0, -1)), F = buildMaga(); F.position.set(fx, fy, (h ? h.z : E.position.z + .06) + .02); F.rotation.set(-.15, .25, .35); put(r.head, F);
+    const h = headHit(r, M, new THREE.Vector3(fx, fy, 3), new THREE.Vector3(0, 0, -1)), F = buildMaga(); F.position.set(fx, fy, (h ? h.z : E.position.z + .06) + .02); F.rotation.set(-.15, .25, .35); put(r.head, tag(F, "maga"));
     (r.chains || []).forEach(c => { if (c.parent === "head" && c.anchor[2] > .15 && c.anchor[0] > -.15 && c.tube && c.tube.mesh.visible) { c.tube.mesh.visible = false; G.hid.push(c.tube.mesh); } }); }   // (the locks by her face on that side: pinned back)
   if (cos) { }
-  else if (wear.ears === "phones" && r.head && r.ears) { r.ears.forEach(e => { if (e.visible) { e.visible = false; G.hid.push(e); } }); put(r.head, buildPhones(r)); }   // (the headphones: over her hair, a cup over each ear, the ears off under them)
+  else if (wear.ears === "phones" && r.head && r.ears) { r.ears.forEach(e => { if (e.visible) { e.visible = false; G.hid.push(e); } }); put(r.head, tag(buildPhones(r), "phones")); }   // (the headphones: over her hair, a cup over each ear, the ears off under them)
   else if (wear.ears && ACC[wear.ears] && r.head && r.ears) { const hp = r.spec.outfit.headphones && r.spec.outfit.headphones.on;   // (from each ear: under the headphones' cups if she's got them on)
-    r.ears.forEach(e => { const s = Math.sign(e.position.z) || 1, piv = buildEarring(); piv.position.set(e.position.x + .01, e.position.y - (hp ? .1 : .05), e.position.z + s * .015); put(r.head, piv); hang(piv); }); }
+    r.ears.forEach(e => { const s = Math.sign(e.position.z) || 1, piv = buildEarring(); piv.position.set(e.position.x + .01, e.position.y - (hp ? .1 : .05), e.position.z + s * .015); put(r.head, tag(piv, "ears")); hang(piv); }); }
   if (wear.wrist && ACC[wear.wrist] && r.hands && r.hands[1]) { const H = r.hands[1], t = r.arms && r.arms[1], hs = H.scale.x || 1;   // (her right hand: hands[1])
     const fr = wear.wrist === "friend_band", sleeve = H.children.some(o => o.isMesh && o.geometry.type === "CylinderGeometry");   // (the friendship bracelet: round a sleeve's cuff, as the ruby, if there's one; at the wrist, as the larimar, if not)
     if (wear.wrist === "ruby_wrist" || (fr && sleeve)) { const cuff = H.children.find(o => o.isMesh && o.geometry.type === "CylinderGeometry"), cp = cuff && cuff.geometry.parameters;   // (round her sleeve's cuff, just under the bell of the sleeve, where it shows)
@@ -26712,8 +27011,8 @@ function dressGear(r, wear) {
     else { const rad = (t && t.prof ? Math.min(.11, Math.max(.062, t.prof(.93) * 1.05 + .012)) : .075) / hs, B = fr ? buildFriend(rad) : buildBracelet(rad); B.position.y = .03; put(H, B); } }
   if (!cos && ((wear.legs && ACC[wear.legs]) || (wear.socks && ACC[wear.socks]) || (wear.shoes && ACC[wear.shoes]))) if (r.legs && r.legs.length && r.kind === "human") dressLegs(r, wear, G, put);
   if (cos) { }
-  else if (wear.hat === "tody" && r.head) { const T = buildTody(); T.g.position.set(-.02, .45, 0); put(r.head, T.g); G.tody = T; }   // (the tody: perched on top of her head, over her hair: where, once she's posed, todySync)
-  else if (wear.hat && ACC[wear.hat] && r.head) { const hat = buildHat(r), yb = hat.userData.yb; put(r.head, hat);   // (last: over everything else on her head, the headphones' band under its crown)
+  else if (wear.hat === "tody" && r.head) { const T = buildTody(); T.g.position.set(-.02, .45, 0); put(r.head, tag(T.g, "tody")); G.tody = T; }   // (the tody: perched on top of her head, over her hair: where, once she's posed, todySync)
+  else if (wear.hat && ACC[wear.hat] && r.head) { const hat = buildHat(r), yb = hat.userData.yb; put(r.head, tag(hat, "hat"));   // (last: over everything else on her head, the headphones' band under its crown)
     (r.chains || []).forEach(c => { if (c.parent === "head" && c.anchor[1] > yb - .02 && c.tube && c.tube.mesh.visible) { c.tube.mesh.visible = false; G.hid.push(c.tube.mesh); } }); }   // (locks growing from under the crown, Camila's parting: tucked in under it)
   if (r.mats) r.mats.push(...G.mats);
   shadeHulls(r.root);                              // (an applied look's edge highlight on what she's wearing too)
@@ -30398,13 +30697,13 @@ function roamReact(b, dir, kind, fin) {
   const PS = KIT.STRIKES[player.atkKind] || {}, w = clamp(feelW(kind, fin), .5, 2.6), air = !player.onGround;
   const ak = player.atkKind || "", side = kind === "stomp" || (air && player.y < b.y - b.h * .55) ? "above"   // (her feet over its middle: from above)
     : kind === "upper" || kind === "launch" || ((ak.startsWith("gu_") || ak.startsWith("up_") || (PS.hop || 0) < 0) && player.y > b.y - b.h * .5) ? "below" : (Math.sign(b.yaw + Math.PI / 2) || b.dir || 1) === dir ? "back" : "front";   // (an up attack from under it: from below. Its back: the way it's turned as you see it, b.yaw, which lags its dir a moment)
-  b.reac = { t: 0, side, w: w * k };
+  const snap = idea("direct") && moveBlow(kind); b.reac = { t: 0, side, snap, w: w * k * (snap ? 1.5 : 1) }; if (snap) b.reac.tw = (side === "above" || side === "below" ? 0 : -clamp(MOVE.swing(player, player.rig, KIT.STRIKES[player.atkKind] || {}) / .5, -1.2, 1.2) * .7) * Math.min(1.4, w);   // (HIT DIRECTION: turned by the way the blow was swung, the pose on it the very frame it lands)
   if (side === "above") b.sq = Math.min(b.sq, -.28 * Math.min(1.4, w * k)); else if (side === "below") b.sq = Math.max(b.sq, .2 * Math.min(1.4, w * k));
   if (player.rig.id === "camila" && BODY_WHO.camila && !b.w8kb && w > 1.15 && b.hp > 0) b.w8kb = { n: 0, w: clamp((w - .6) / 1.2, .25, 1) * Math.min(1.5, k) };   // (her heavy blows: the bounce and skid, as Rose's)
 }
 function roamLean(b, dt) {                            // (how far the blow has it leant now, radians: a snap in 3 frames, back with one wobble in about half a second)
   const R = b.reac; R.t += dt; if (R.t > .65 || b.dead) { b.reac = null; return 0; }
-  const t = R.t, e = t < .05 ? t / .05 : Math.exp(-(t - .05) * 6.5) * Math.cos((t - .05) * 11), w = Math.min(2, R.w);
+  const t = R.t, snap = R.snap, e = t < .05 ? (snap ? 1 : t / .05) : Math.exp(-(t - .05) * 6.5) * Math.cos((t - .05) * 11), w = Math.min(snap ? 2.6 : 2, R.w); R.e = e;
   return (R.side === "front" ? -.42 : R.side === "back" ? .55 : R.side === "below" ? -.18 : 0) * w * e;
 }
 function popBaddy(b) {                           // beaten: won back into a weapon (captureBaddy); the player's ATK power goes up one
@@ -30629,7 +30928,7 @@ function syncBaddy(b, dt) {
   const wind = b.atk === "wind", go = b.atk === "go", hurt = b.hurtT > 0 || b.dead;
   let lean = walking ? .12 : 0;                    // waddle and lean into the walk, rear back to wind up, throw forward on the move
   if (wind) lean -= .22; if (go) lean += .3; if (hurt) lean -= b.reac && b.reac.side === "back" ? -.25 : .4; if (air && !hurt) lean += clamp(-b.vy * .00025, -.15, .2);   // (ROAM: hit from behind, its hurt pose leant forward)
-  if (b.reac) lean += roamLean(b, dt);                // (ROAM: the blow from where it came, roamReact)
+  if (b.reac) lean += roamLean(b, dt); if (b.reac && b.reac.tw) r.yaw.rotation.y += b.reac.tw * b.reac.e;               // (ROAM: the blow from where it came, roamReact)
   if (dt > 0) { const ax = Math.abs(b.vx), acc = (b.vx - (b.prevVx || 0)) / dt * (b.dir || 1); b.prevVx = b.vx;   // momentum (2026-10-28): leaning into a start, carried on past a stop, a landing in the knees
     b.accLeanV = (b.accLeanV || 0) + ((clamp(acc * .0001, -.25, .22) * (b.onGround ? 1 : .3) - (b.accLean || 0)) * 140 - (b.accLeanV || 0) * 14) * dt; b.accLean = (b.accLean || 0) + b.accLeanV * dt;
     b.mRun = b.onGround && !hurt ? Math.max(ax, (b.mRun || 0) - dt * 700) : 0;
@@ -30646,6 +30945,8 @@ function syncBaddy(b, dt) {
   r.legs.forEach((L, i) => { L.rotation.z = walking ? Math.sin(ph * (r.feet.length ? 1 : 1.4) + i * Math.PI) * .55 : air ? (i ? -.4 : .4) : 0; });   // (legs with feet on: in step with them)
   const blink = (t % 3.7) < .11; r.eyes.forEach(g => { g.scale.y = blink ? .12 : 1; });
   if (r.lid) r.lid.rotation.z = wind ? .8 : go ? -.06 : .08 + Math.max(0, Math.sin(t * 2.2)) * .1;   // chomp: gape, then snap
+  if (wind && idea("tells") && BB_ATK[b.T.atk]) { const u = clamp(b.sadAtk ? b.sadAtk.t / .9 : b.atkT / windOf(b, BB_ATK[b.T.atk]), 0, 1), u2 = clamp((u - .3) / .5, 0, 1), E = b.tell || (b.tell = { k: 0, up: 0 }), q = 1 - Math.exp(-(dt || 0) * 30), k = E.k += (clamp(u / .3, 0, 1) * (1 - u2) - E.k) * q, up = E.up += (u2 - E.up) * q;   // (CLEAR TELLS: down low first, then reared up tall and held, shaking, till it goes)
+    r.root.scale.y *= 1 - .2 * k + .16 * up; r.root.scale.x *= 1 + .12 * k - .06 * up; r.tilt.rotation.z += -.1 * k + .3 * up; if (u > .75) r.root.position.x += Math.sin(t * 70) * .02; } else b.tell = null;
   if (b.type === "tall") r.tilt.rotation.z = wind ? .3 : go ? -1.2 : r.tilt.rotation.z;                 // topples right over onto you
   if (b.type === "longarm") r.arms.forEach((A, i) => { if (i === 1 && (wind || go)) A.rotation.z = wind ? -1.3 : 2.1; A.userData.elbow.rotation.z = walking ? Math.sin(ph - 1) * .4 : .15; });   // the near arm winds back and whips round
   if (b.type === "brute") r.arms.forEach(A => { A.rotation.z = wind ? -2.7 : go ? .5 : walking ? A.rotation.z * .6 : .05; });
@@ -30842,7 +31143,7 @@ const SAFE_AFTER_HIT = .45;
 // way too high. it should give a bounce like in earlier versions and the character does a tucked spin in the air going forward"): every hero's ↓ + attack in the air, on
 // one below (its blow 50 px under her feet at most, or landing on it while the move's on): up off its head as the old stomp did (-720, -900 with jump held), carried on
 // the way you were going, tucked up and turning over (bounceT: the old hop's flip and its curled pose)
-const DOWN_AIR = new Set(["dn_sword", "dn_fist", "dn_kick"]), downHit = k => DOWN_AIR.has(k) || KIT.GIANT_NAMES[k] === "down", DOWN_UP = 115, DOWN_UP_HELD = 170, DOWN_ON = 330, DOWN_CARRY = .55;   // (up: the top of the bounce over its head, px: the old stomp's -720 / -900 from its head)
+const DOWN_AIR = new Set(["dn_sword", "dn_fist", "dn_kick", "atk_r_down", "atk_c_down"]), downHit = k => DOWN_AIR.has(k) || KIT.GIANT_NAMES[k] === "down", DOWN_UP = 115, DOWN_UP_HELD = 170, DOWN_ON = 330, DOWN_CARRY = .55;   // (up: the top of the bounce over its head, px: the old stomp's -720 / -900 from its head)
 function downBounce(p, top) {
   const dir = Math.abs(p.vx) > 40 ? Math.sign(p.vx) : p.face, rise = top === undefined ? DOWN_UP : Math.max(40, p.y - (top - (held.jump ? DOWN_UP_HELD : DOWN_UP)));   // (always as high over its head, wherever the blow met it)
   Object.assign(p, { vy: -Math.sqrt(2 * GRAV * WEIGHT * rise), vx: dir * Math.max(Math.abs(p.vx), DOWN_ON), carryDir: dir, carry: DOWN_CARRY, onGround: false, plat: null, coyote: 0, atkT: -1, atkKind: null, chain: null, queued: false, hangT: 0, bounceT: 0 });
@@ -31007,9 +31308,9 @@ const HIT_TINT = [1, .62, .68];
 // get longer wind-ups"): the wind-ups and poses were there (a baddy rears back, its arms back, down a little; a boss its own charge pose and sound). New: their length
 // x COMBAT FEEL's telegraph length, the big ones (and the bosses) a bit longer, and a warm glow that builds through the second half of it and flashes at the strike
 const telOn = () => !FEEL.legacy && FEEL.telegraph.enabled;
-const windOf = (b, A) => telOn() ? A.wind * FEEL.telegraph.length * (b.T && (b.T.size === "B" || b.T.size === "G") ? 1 + FEEL.telegraph.bigK : 1) : A.wind;
+const windOf = (b, A) => (idea("tells") ? 1.3 : 1) * (telOn() ? A.wind * FEEL.telegraph.length * (b.T && (b.T.size === "B" || b.T.size === "G") ? 1 + FEEL.telegraph.bigK : 1) : A.wind);
 function teleTint(mats, u, left) {                  // u: how far through its wind-up (0..1); left: seconds to the strike
-  if (!telOn() || !(u > 0)) return; const k = Math.pow(clamp((u - .45) / .55, 0, 1), 1.5) * .55 + (left < .07 ? .35 : 0), g = k * FEEL.telegraph.glow; if (g > .01) FLASHC(mats, .95 * g, .42 * g, .12 * g); }
+  if (!telOn() || !(u > 0)) return; const k = Math.pow(clamp((u - .45) / .55, 0, 1), 1.5) * .55 + (left < .07 ? .35 : 0), g = Math.min(1, k * FEEL.telegraph.glow * (idea("tells") ? 1.6 : 1)); if (g > .01) FLASHC(mats, .95 * g, .42 * g, .12 * g); }
 function armorTint(mats, e) { const ak = e.dead ? 0 : clamp(1 - (time - (e.armorAt ?? -9)) / .22, 0, 1); if (ak > 0) FLASHC(mats, .9 * ak, .72 * ak, .25 * ak); }   // (a blow on its armor, 2026-10-28: a gold glint)
 function hitTint(mats, flash, f0, dead, who) {   // (who: the one tinted: COMBAT FEEL's solid flash; FLASHING off: no blinking, a steady pale tint while it's beaten, the hit tint softer)
   if (!accFlash && who && who.dead) return FLASHSET(mats, .4); if (dead) return FLASHSET(mats, dead);
@@ -31960,18 +32261,21 @@ function beachTestTick(dt) {                          // (nobody's out for good:
     baddies.filter(b => b.btI === i).forEach(disposeBaddy); baddies = baddies.filter(b => b.btI !== i); const b = beachTestSpawn(i);
     if (Math.abs(b.x - p.x) < 260) b.x = clamp(p.x + (p.x > WORLD / 2 ? -1 : 1) * 460, 120, WORLD - 120); b.y = groundAt(b.x) ?? GROUND; puffs(b.x, b.y - b.h * .5, 5, b.hw, 120); BT.wait[i] = BT.respawn; });
 }
+function beachTestSize(z, now) {                       // (her weapon at size z, 0 to 3, till another's picked: grown with its burst as the game grows it, or put away to a smaller one at once)
+  const p = player; BT.size = z; if (!now && z > (p.power || 0)) growWeapon(p, z); else { p.power = z; p.wsizeV = z; p.grow = null; p.wKills = 0; p.chain = null; p.combo = null; }
+}
 function beachTestGo(hero) {                          // (into the room as this one, everything as it starts)
   const keep = player && mode === "play" ? player.x : 900; levelGo(9, "room", 5, hero); BT.mv.reset(player); player.x = clamp(keep, 80, WORLD - 80); player.y = groundAt(player.x) ?? GROUND;
-  BT.wait = BT.set.map(() => 0); clearBaddies(); bossIn = false; exitOpen = false; if (BT.foes) BT.set.forEach((q, i) => beachTestSpawn(i)); BT.ui && BT.ui();
+  BT.sizeTo(BT.size, true); BT.wait = BT.set.map(() => 0); clearBaddies(); bossIn = false; exitOpen = false; if (BT.foes) BT.set.forEach((q, i) => beachTestSpawn(i)); BT.ui && BT.ui();
 }
 function beachTestBoot() {
   BT.set = [["leafy", "red", 1350], ["stumpy", "bark", 1720], ["mossback", "olive", 2250]]; BT.wait = [0, 0, 0];   // (a light one, a middling one, a heavy one)
-  BT.mv = MOVE || window.BerryMove.setup(THREE, { hinge: hmHinge }); window.__BT = BT; Object.assign(BT, { hero: beachTestGo, clear: () => { BT.foes = false; clearBaddies(); bossIn = false; } });
+  BT.mv = MOVE || window.BerryMove.setup(THREE, { hinge: hmHinge }); window.__BT = BT; Object.assign(BT, { size: 0, kit: KIT, sizeTo: beachTestSize, hero: beachTestGo, spawn: i => beachTestSpawn(i), atk: ATK, strikes: KIT.STRIKES, strike: k => { player.chain = null; startStrike(player, k); player.solo = true; }, clear: () => { BT.foes = false; clearBaddies(); bossIn = false; } });
   titleUp = false; $("title").classList.add("hidden");
   const D = document.createElement("div"); D.id = "btPanel";
   D.innerHTML = `<style>
 #btPanel { position: fixed; top: max(8px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 60; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; max-width: min(860px, calc(100vw - 190px)); font: 700 12px/1 system-ui, sans-serif; user-select: none; -webkit-user-select: none; }
-#btPanel .g { display: flex; background: rgba(18, 22, 48, .82); border-radius: 9px; padding: 3px; gap: 2px; align-items: center; }
+#btPanel .g[data-g=idea] { flex-wrap: wrap; } #btPanel .g { display: flex; background: rgba(18, 22, 48, .82); border-radius: 9px; padding: 3px; gap: 2px; align-items: center; }
 #btPanel .g > span { color: #ffe27a; padding: 0 6px 0 7px; font-size: 10px; letter-spacing: .06em; }
 #btPanel button { all: unset; box-sizing: border-box; color: #fff7e0; padding: 9px 10px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
 #btPanel button:focus-visible { outline: 2px solid #fff7e0; } #btPanel button[aria-pressed=true] { background: #ffd203; color: #1a1f45; }
@@ -31980,19 +32284,22 @@ function beachTestBoot() {
 #mini { display: none !important; }
 @media (max-width: 900px), (max-height: 480px) { #btPanel { font-size: 11px; gap: 4px; } #btPanel button { padding: 8px 8px; } #btPanel .g > span { display: none; } }
 <\/style><div class="g keep" data-g="hero"><button data-v="rose">ROSE</button><button data-v="camila">CAMILA</button></div>
-<div class="g keep" data-g="move"><span>MOVEMENT</span><button data-v="1">NEW</button><button data-v="0">OLD</button></div>
+<div class="g" data-g="move"><span>MOVEMENT</span><button data-v="1">NEW</button><button data-v="0">OLD</button></div>
+<div class="g keep" data-g="atk"><span style="display:inline">ATTACKS</span><button data-v="1">NEW</button><button data-v="0">OLD</button></div>
+<div class="g keep" data-g="size"><span style="display:inline">WEAPON</span>${[0, 1, 2, 3].map(z => `<button data-v="${z}" aria-label="Weapon size ${z + 1}">${z + 1}</button>`).join("")}</div>
 <div class="g" data-g="style"><span>COMBAT</span>${Object.entries(BT.mv.STYLES).map(([k, q]) => `<button data-v="${k}">${q.name}</button>`).join("")}</div>
+<div class="g" data-g="idea"><span>IDEAS</span><button data-v="*">ALL</button>${Object.entries(BT.mv.IDEAS).map(([k, n]) => `<button data-v="${k}">${n}</button>`).join("")}</div>
 <div class="g" data-g="slow"><span>SPEED</span><button data-v="1">FULL</button><button data-v="0.4">SLOW</button><button data-v="0.15">SLOWEST</button></div>
 <div class="g" data-g="foes"><span>BERRIES</span><button data-v="1">ON</button><button data-v="0">OFF</button></div>
 <div class="g keep"><button data-a="more" aria-label="Show or hide the other settings">MORE</button></div>`;
   { const k = document.createElement("div"); k.id = "btKeys"; k.textContent = "← → run  ·  Z jump (twice for a double)  ·  C attack (with ↑ → ↓ too)  ·  F block  ·  ↓ crouch"; document.body.appendChild(k); } document.body.appendChild(D);
-  const now = { hero: () => rig.id, move: () => BT.mv.on ? "1" : "0", style: () => BT.mv.style, slow: () => String(BT.slow), foes: () => BT.foes ? "1" : "0" };
-  BT.ui = () => { D.querySelectorAll("[data-g]").forEach(g => { const v = now[g.dataset.g](); g.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === v)); }); };
+  const now = { hero: () => rig.id, move: () => BT.mv.on ? "1" : "0", style: () => BT.mv.style, slow: () => String(BT.slow), foes: () => BT.foes ? "1" : "0", atk: () => ATK.on ? "1" : "0", size: () => String(BT.size) };
+  BT.ui = () => { D.querySelectorAll("[data-g]").forEach(g => { if (g.dataset.g === "idea") { const I = BT.mv.ideas; g.style.opacity = BT.mv.on ? "" : .45; const all = Object.keys(BT.mv.IDEAS).every(k => I[k]); g.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === "*" ? all : !!I[b.dataset.v])); return; } const v = now[g.dataset.g](); g.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === v)); }); };
   D.addEventListener("pointerdown", e => e.stopPropagation());
   D.addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; b.blur(); renderer.domElement.focus();
     if (b.dataset.a) { D.classList.toggle("shut"); b.textContent = D.classList.contains("shut") ? "MORE" : "LESS"; return; }
     const v = b.dataset.v, g = b.parentNode.dataset.g;
-    if (g === "hero") { if (v !== rig.id) beachTestGo(v); } else if (g === "move") { BT.mv.on = v === "1"; BT.mv.reset(player); } else if (g === "style") BT.mv.style = v; else if (g === "slow") BT.slow = +v;
+    if (g === "hero") { if (v !== rig.id) beachTestGo(v); } else if (g === "size") BT.sizeTo(+v); else if (g === "move") { BT.mv.on = v === "1"; BT.mv.reset(player); } else if (g === "atk") ATK.on = v === "1"; else if (g === "style") BT.mv.style = v; else if (g === "idea") { const I = BT.mv.ideas, K = Object.keys(BT.mv.IDEAS), on = !K.every(k => I[k]); if (v === "*") K.forEach(k => { I[k] = on; }); else I[v] = !I[v]; } else if (g === "slow") BT.slow = +v;
     else if (g === "foes") { BT.foes = v === "1"; clearBaddies(); bossIn = false; if (BT.foes) BT.set.forEach((q, i) => beachTestSpawn(i)); }
     BT.ui(); });
   if (innerWidth < 900 || innerHeight < 480) D.classList.add("shut"); D.querySelector("[data-a=more]").textContent = D.classList.contains("shut") ? "MORE" : "LESS";
@@ -32005,7 +32312,7 @@ window.BERRY_UI = { get state() {           // (phone build: what's on screen, f
   if (menuUp || achOpen || lvlOpen || paused || modalOpen || statsUp) return "menu";   // (the menus: the pad shows, to move through them; the corner goes back)
   return mode === "play" ? (hideout && player && player.sit ? "sit" : player && player.cons && consFr && !player.cons.menu ? ((CARTS.find(q => q.id === consFr.id) || {}).pad ? "conspad" : "cons") : "play") : mode === "world" || mode === "opp" || (mode === "select" && lookPick) ? "back" : "none"; },
   get idle() { return !edOpen && (titleUp || (menuUp && menuUp !== "map") || (mode === "select" && !lookPick && !story)); } };   // (nothing lost by reloading into an update: the story saves in every room)
-window.__game = { scoreHour, PC_REC, goWorldNow, arrivalRoom, get patrol() { return patrol; }, maybePatrol, patrolSpotted, get patrolOff() { return patrolOff; }, get patrolLock() { return patrolLock; }, get npcs() { return npcs; }, get loot() { return loot; }, bag, openItems, closeItems, useItem, openNpc, closeNpc, get npcUp() { return npcUp; }, get itemsUp() { return itemsUp; }, dropLoot, itemPlan, swapHero, callCat, get gl() { return { renderer, scene, actors, camera }; }, get audio() { return { ac, sfxBus, sfxOn, bgm, SFX, bugs, smp }; }, get uprise() { return { goal: upGoal, pct: upPct, store: upStore, runPts: upRunPts, caps }; }, get skirmish() { return skirmish; }, setUpOverride(v) { upOverride = v; }, maybeSkirmish, get restCamp() { return restCamp; }, CRATE_AT, get feel() { return { hitstop, slowMo, camKick, camPush, chainN }; }, get warming() { return warming; }, perf() { const n = PERF.n || 1, o = { update: +(PERF.u / n).toFixed(2), render: +(PERF.r / n).toFixed(2), frameMs: +(PERF.dt / n * 1000).toFixed(1), calls: renderer.info.render.calls, tris: renderer.info.render.triangles, px: renderer.getPixelRatio() }; PERF.u = PERF.r = PERF.n = PERF.dt = 0; return o; },
+window.__game = { rampRooms, rampSeams, scoreHour, PC_REC, goWorldNow, arrivalRoom, get patrol() { return patrol; }, maybePatrol, patrolSpotted, get patrolOff() { return patrolOff; }, get patrolLock() { return patrolLock; }, get npcs() { return npcs; }, get loot() { return loot; }, bag, openItems, closeItems, useItem, openNpc, closeNpc, get npcUp() { return npcUp; }, get itemsUp() { return itemsUp; }, dropLoot, itemPlan, swapHero, callCat, get gl() { return { renderer, scene, actors, camera }; }, get audio() { return { ac, sfxBus, sfxOn, bgm, SFX, bugs, smp }; }, get uprise() { return { goal: upGoal, pct: upPct, store: upStore, runPts: upRunPts, caps }; }, get skirmish() { return skirmish; }, setUpOverride(v) { upOverride = v; }, maybeSkirmish, get restCamp() { return restCamp; }, CRATE_AT, get feel() { return { hitstop, slowMo, camKick, camPush, chainN }; }, get warming() { return warming; }, perf() { const n = PERF.n || 1, o = { update: +(PERF.u / n).toFixed(2), render: +(PERF.r / n).toFixed(2), frameMs: +(PERF.dt / n * 1000).toFixed(1), calls: renderer.info.render.calls, tris: renderer.info.render.triangles, px: renderer.getPixelRatio() }; PERF.u = PERF.r = PERF.n = PERF.dt = 0; return o; },
   get player() { return player; }, get enemy() { return enemy; }, get mode() { return mode; }, get rig() { return rig; }, get foe() { return foe; }, get beaten() { return beaten; }, get audioState() { return ac ? ac.state : "none"; }, get hz() { return hz; }, update, render, hitEnemy, camera, scene, get roster() { return roster; }, get lineup() { return lineup; }, KIT, rebuildRoster, pick, showSelect, FOES, showOpp, setOpp, pickOpp, setScreen, get baddies() { return baddies; }, get bossIn() { return bossIn; }, spawnBaddies, bossArrive, BB_TYPES, makeBaddy, syncBugs, syncMusic, easing, get pal() { return pal; }, get pets() { return pets; },
   get sadSpots() { return sadSpots; }, get wild() { return wild; }, get arena() { return arena; }, startShowdown, arenaPick, get petRuns() { return petRuns; }, get catRun() { return petRuns.find(r => r.sp === "cat") || null; }, get tamed() { return tamed; }, ALLIES, allyRig, get ally() { return allies[0] || null; }, get allies() { return allies; }, get allyHere() { return allyHere; }, get buddyAt() { return buddyAt; }, get strays() { return strays; }, WILD_CATS, WILD_DOGS, wildRig, wildSpawn, kindNow, dayPos, catchCat, catStay, heroShot, maybeCameo, get cameo() { return cameo; }, hurtPlayer, makeBubble, onReset, maybeEJ, ejJoin, ejEnd, startChide, syncMusic, syncWeapon, weaponSvg, dazePlayer, get crates() { return crates; }, get healBerries() { return healBerries; }, hitCrate, CRATE_AT, ejDef, CHIDES, get ej() { return ej; }, bossArrive, get bossIn() { return bossIn; }, get baddies() { return baddies; }, bossPortrait, get trap() { return trap; }, get dayClock() { return dayClock; }, get worldStack() { return worldStack; }, get entrySide() { return entrySide; }, get stayCols() { return stayCols; }, showLvl, levelGo, get lvlOpen() { return lvlOpen; }, get stronghold() { return stronghold; }, spawnTrapdoor, maybeTrapdoor, enterStronghold, keysGot, shClear, get bepEv() { return bepEv; }, get bepRun() { return bepRun; }, get sadFate() { return sadFate; }, gotoStage(i) { cine = null; stage = i; trail.push(i); exitOpen = false; $("exitCue").classList.add("hidden"); oppSel = STAGES[i].foe; FOES.forEach(hideFoe); foe = FOES[oppSel]; enemy = makeFoeState(foe, WORLD - 360); clockEnter(i); setScreen(i); clearBaddies(); spawnBaddies(i); spawnGifts(); }, get gifts() { return gifts; }, get intro() { return intro; }, get cine() { return cine; }, showAch, showSelect, get trail() { return trail; }, get exitOpen() { return exitOpen; }, get sleepPlan() { return sleepPlan; }, get roomsDone() { return roomsDone; }, get dayHeld() { return dayHeld; }, goBack, groundAt, get hideout() { return hideout; }, startBeps, enterHideout, get shore() { return shore; }, get friends() { return friends; }, spawnFriends, rollSad, cheerUp, showWorlds, setWorldSel, chooseWorld, setWorld, get world() { return world; }, get level() { return level; }, get stage() { return stage; }, get hour() { return hour; }, GAPS, PLATFORMS, STAGES, splashDown,
   bossStep, bbStep, makeBaddy, syncBaddy, setWorld, get enemyState() { return enemy; }, get GAPS() { return GAPS; }, groundAt, treasureMarks, mapOwned, SECRET_X, openPause, closePause, drawPauseMap, syncMini, openNpc,

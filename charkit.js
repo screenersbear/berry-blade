@@ -3225,7 +3225,7 @@ function keyHeavy(tr, t, hits) {                    // hits: the move's (each bl
 }
 const FLOW = new Set(["wheel", "rise"]);              // (channels that flow through their keys, not snap between them: a cartwheel's turn and lift; a move's own flow: its list)
 const kv = (p, K, k, a) => { const A = p.rig.spec.move.anims, own = A && A[p.atkKind], tr = own && own[k] ? own[k] : K[k], S = STRIKES[p.atkKind], H = S && S.giant && S.hits && S.hits[0];
-  const v = FLOW.has(k) || (S && S.flow && S.flow.includes(k)) ? keyvS(tr, a) : H ? keyHeavy(tr, a, S.hits) : keySnap(tr, a);   // (a grown weapon's: the heavy curve)
+  const v = FLOW.has(k) || (S && (S.flowAll || S.flow && S.flow.includes(k))) ? keyvS(tr, a) : H ? keyHeavy(tr, a, S.hits) : keySnap(tr, a);   // (a grown weapon's: the heavy curve)
   const h = FEEL_KIT.antic !== 1 && S && S.hits && S.hits[0], t0 = h ? h.t0 : 0; if (!h || !(t0 > 0) || a <= 0 || a >= t0 || !tr || !tr.length) return v;
   return tr[0][1] + (v - tr[0][1]) * (1 + (FEEL_KIT.antic - 1) * Math.sin(Math.PI * a / t0)); };   // (COMBAT FEEL's anticipation: the way into a blow's first hit pulled further, easing back to the keys by the time it lands)
 function layPose(T, P, p) {                       // a character's own pose over a built-in one (lead / rear named, like the stance)
@@ -3250,7 +3250,7 @@ function updatePose(p, dt) { if (p.rig.kind === "cat") updatePoseCat(p, dt); els
 // they just dont look fluid enough"): on the ground, the stance's (feet apart, knees bent; never the rest pose's feet together); in the air,
 // unless the move's made for the air, a jump's tuck that kicks back as the blow goes in (a ground move's own leg keys stand it on the floor)
 let AIR_KEYED = null;
-const airKeyed = k => (AIR_KEYED || (AIR_KEYED = new Set([...Object.values(MOVESETS).flatMap(q => q.air || []), "kick", "up_fist", "up_kick", "dn_fist", "dn_sword", "dn_kick"].filter(q => q !== "punch")))).has(k);   // (the plain punch's feet are a standing jab's)
+const airKeyed = k => (STRIKES[k] || {}).ownAir || (AIR_KEYED || (AIR_KEYED = new Set([...Object.values(MOVESETS).flatMap(q => q.air || []), "kick", "up_fist", "up_kick", "dn_fist", "dn_sword", "dn_kick"].filter(q => q !== "punch")))).has(k);   // (the plain punch's feet are a standing jab's)
 const STANCE_LEGS = ["fNx", "fFx", "fNz", "fFz", "hN", "hF", "fP", "bodyY"];
 // the air legs (the user, 2026-10-23: "camila's legs are all twisted and distorted in so many moves, especially the ones in the air ... make them be in
 // natural leg positions"): no more both knees folded up under her (a kneel in mid-air, the boots piled together); a fighter's leap instead, the lead
@@ -3378,7 +3378,7 @@ function updatePoseHuman(p, dt) {
   else if ((p.dive || p.swim) && a < 0 && !p.onGround && p.hurtT <= 0) Object.assign(T, swimPose(p, t));   // swimming (the deep; the cove's water too, at the top of it: the user, 2026-10-25 "can camila have her swim animations here and not just glide"): the game tilts the whole body along the stroke (p.rot)
   else if (p.hurtT > 0) Object.assign(T, { lean: -.4, arch: -.2, armF: 2.4, elbF: .5, armB: 2.0, elbB: .5, fNx: .2, fNy: .25, fFx: -.1, fFy: .1, headRot: -.2 }), layPose(T, m.hurt, p);
   else if (a >= 0 && STRIKES[p.atkKind] && STRIKES[p.atkKind].keys) { const S = STRIKES[p.atkKind], K = keysOf(p, S), sw = !S.screen && leadFar(p), airLegs = p.airLegs = strikeLegs(p, T, ST, S, a);
-    for (const k in K) { const kk = sw ? SWAP[k] || k : k; if (k !== "blade" && kk in POSE_H0 && !(airLegs && LEG_CH.has(kk) && kk !== "bodyY")) T[kk] = kv(p, K, k, a) * (sw && TWISTS.has(k) ? -1 : 1); } }
+    for (const k in K) { const kk = sw ? SWAP[k] || k : k; if (k !== "blade" && kk in POSE_H0 && !(airLegs && LEG_CH.has(kk) && kk !== "bodyY")) T[kk] = kv(p, K, k, a) * (sw && (TWISTS.has(k) || k === "spin" && S.hand) ? -1 : 1); } }   // (hand: a whole turn that goes round by the weapon's hand, whichever way she faces)
   else if (p.bounceT >= 0) Object.assign(T, { lean: .45, arch: .3, armF: 1.3, elbF: 1.5, armB: 1.1, elbB: 1.5, fNx: .15, fNy: .5, fFx: .02, fFy: .45, fP: -.3 });
   else if (!p.onGround && !p.perch) {   // (perch: stood on someone's cupped hands, the game's L+✕ boost, 2026-11-06: standing legs, not the jump's tucked ones)
     // (the legs a stride apart, 2026-10-23: they hung close together front to back, one boot stacked over the other: "twisted and distorted ... in the air")
@@ -3484,12 +3484,15 @@ function updatePoseHuman(p, dt) {
   if (SK && SK.giant && SK.hits && SK.hits[0]) { const tI = SK.hits[0].t0, wS = Math.min(.26, tI * .85), z = .7 + .15 * clamp(giantOf(p), 1, 3), bump = (b0, b1) => a > b0 && a < b1 ? Math.sin(Math.PI * (a - b0) / (b1 - b0)) : 0;
     p.gSq = z * (.07 * bump(tI - wS, tI + .02) - .11 * bump(tI, tI + .17) + .035 * bump(tI + .17, tI + .36)); }
   if (SK && SK.keys && !SK.screen) { const w = p.keysFull ? 1 : clamp(Math.min(a / .045, (SK.dur - a) / (SK.giant ? .3 : .12)), 0, 1), sw = leadFar(p), KK = keysOf(p, SK);   // (the punch and kick, keyed from their old drawn poses: eased in through the pose as they always were, not laid on raw)   // (eased in and out over longer: a combo's blows flow on, 2026-10-22)
+    const lk = p.strikeLk = SK.float && (p.onGround || p.landSoon) ? Math.min(1, (p.strikeLk || 0) + dt / .09) : 0;
     for (const k in KK) { if (k === "blade") continue; const kk = sw ? SWAP[k] || k : k; if (p.airLegs && LEG_CH.has(kk) && kk !== "bodyY") continue;   // (in the air: the tuck's legs, strikeLegs)
-      let v = kv(p, KK, k, a) * (sw && TWISTS.has(k) ? -1 : 1);
+      let v = kv(p, KK, k, a) * (sw && (TWISTS.has(k) || k === "spin" && SK.hand) ? -1 : 1);
+      if (SK.float && lk > 0) v = k === "fNy" || k === "fFy" || k === "fP" ? v * (1 - lk) : k === "lean" ? Math.min(v, lerp(v, .62, lk)) : k === "arch" ? Math.min(v, lerp(v, .2, lk)) : v;   // (down before an air blow's done: her feet under her, her back up out of the fold)
       if (TURNS.has(k)) v += TAU * Math.round(((o[kk] ?? 0) - v) / TAU);   // the same turn, counted from wherever the body is now: blends take the short way round (the cartwheel's wheel too, 2026-10-28)
       o[kk] = lerp(o[kk] ?? 0, v, w); }
+    if (lk > 0) o.bodyY = Math.min(o.bodyY, -.24 * lk * clamp((SK.dur - a) / .15, 0, 1));   // (... and her knees take it)
     if (p.onGround && !p.airLegs) lungeCap(o);
-    if (KK.blade) { let bv = kv(p, KK, "blade", a) - (sw ? o.armB + o.elbB : o.armF + o.elbF); if (a < SK.dur - (SK.giant ? .3 : .12)) bv += TAU * Math.round((o.wrist - bv) / TAU);   // (eased in the short way from the stance's angle; eased out as keyed, so a blade low in front comes back up in front to her shoulder, not down through the ground)
+    if (KK.blade) { let bv = lerp(kv(p, KK, "blade", a), Math.max(kv(p, KK, "blade", a), .1), lk) - (sw ? o.armB + o.elbB : o.armF + o.elbF); if (a < SK.dur - (SK.giant ? .3 : .12)) bv += TAU * Math.round((o.wrist - bv) / TAU);   // (eased in the short way from the stance's angle; eased out as keyed, so a blade low in front comes back up in front to her shoulder, not down through the ground)
       o.wrist = lerp(o.wrist, bv, w); } }
   else {                                                     // the sword's angle in the ready stance, or held upright when blocking
     const BB = p.block && a < 0 ? { ...(SET.block || BLOCK_DEF), ...(m.guard || {}) }.blade : undefined, bl = BB !== undefined ? BB : ST && ST.blade;
@@ -3901,7 +3904,8 @@ function syncHuman(p, r, dt = 0) {
   if (r.spec.move.float) r.root.position.y += (.3 + Math.sin(api.time * 2.3 + (p.floatPh ?? (p.floatPh = Math.random() * 6))) * .045) * sc;   // she floats: hovers above the ground, bobbing
   r.root.scale.setScalar(sc);
   r.root.visible = !(p.inv > 0 && p.hurtT <= 0 && !p.softInv && Math.floor(p.inv * 18) % 2 === 0);   // (softInv: COMBAT FEEL's soft flicker instead, work.html finishSync)
-  r.yaw.rotation.y = p.yaw + ((p.spinY || 0) + (o.spin || 0) + (o.twist || 0)) * fs; r.spin.rotation.z = -(p.rot + (o.flip || 0)); r.spin.rotation.x = -(o.wheel || 0) * fs;   // (wheel: about the way she faces, a cartwheel's turn; roll is the blade's own)
+  r.yaw.rotation.y = p.yaw + ((p.spinY || 0) + (o.spin || 0) + (o.twist || 0)) * fs; r.spin.rotation.z = -(p.rot + (o.flip || 0)); r.spin.rotation.x = -(o.wheel || 0) * fs; { const S = p.atkT >= 0 && STRIKES[p.atkKind], d = S && S.ownAir ? .45 : 0, f = r.spin.rotation.z; if (d || r.spinUp) { r.spin.position.set(d * Math.sin(f), 1 + d * (1 - Math.cos(f)), 0); r.spinUp = !!d; } }   // (the new attacks' somersaults: about her middle, not her knees; it was a drop and a jump back up)
+    // (wheel: about the way she faces, a cartwheel's turn; roll is the blade's own)
   if (o.rise) r.root.position.y += o.rise * sc;   // (rise: all of her up off the ground, a cartwheel going over her hands)
   r.root.updateMatrixWorld(true);
   const near = fs;
