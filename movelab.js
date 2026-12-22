@@ -1,0 +1,221 @@
+// MOVE LAB (Starky, 2026-12-22: "analyze everything you can about 3d animation and weight and movement and make a 1-room version of berry beach that implements
+// what you learned"). In every level since the same day (MOVE in index.html; ?oldmove is the game without it); ?beachtest is the room to try it in.
+// One layer over the heroes' models, after the pose is worked out and before it's put on the bones (heroModelSync calls pose()):
+//   1 no pops        a limb that would jump to a new pose carries on from where it was, and the difference dies away (inertialization)
+//   2 planted feet   a foot on the ground stays on that spot; the heel peels up as she passes it; standing, she steps to catch up instead of sliding
+//   3 body mechanics running, the hips sink as a foot takes the weight and rise between steps; they turn with the stride, the chest against them, the head steady
+//   4 landings       taken by the hips and knees, then the chest, then the head, in place of squashing the whole figure
+//   5 limits         knees, elbows and wrists stay inside what a real joint does
+//   6 no clipping    a forearm or hand that would go through her body, head or legs is swung clear; legs that would cross through each other are parted
+//   7 combat styles  how the body gets behind a blow (STYLES), the blow's timing with it
+// Everything is in her body's own space: she faces +x, +y up, z across her (+z her right), feet at y 0. Lengths in world units, angles in radians
+"use strict";
+window.BerryMove = (() => {
+  const clamp = (v, a, b) => v < a ? a : v > b ? b : v, lerp = (a, b, t) => a + (b - a) * t, ss = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }, DEG = Math.PI / 180;
+  // how each of them carries herself: Rose light and quick, Camila heavier, lower, slower to settle
+  const WHO = {
+    rose:   { bounce: .032, twist: .30, drop: .20, counter: 1.25, landW: 18, landZ: .72, landK: .27, landMax: .17, stepT: .12, sway: .010 },
+    camila: { bounce: .048, twist: .24, drop: .13, counter: 1.05, landW: 12.5, landZ: .8, landK: .27, landMax: .22, stepT: .16, sway: .014 } };
+  // the combat styles. hips / chest: how far each turns after the arm that's reaching (the hips first, the chest lag seconds later) · shift: the weight sent onto the
+  // front foot · sink: down into the blow · over: the chest carried past it, and back · wind / hit / rest: the speed of the wind-up, the blow and the recovery (1 the
+  // game's own) · stop: the freeze on contact, times the game's own · knock: how far it sends them
+  const STYLES = {
+    game:   { name: "AS IT IS", hips: 0, chest: 0, lag: 0, shift: 0, sink: 0, over: 0, wind: 1, hit: 1, rest: 1, stop: 1, knock: 1 },
+    body:   { name: "BODY FIRST", hips: .42, chest: .5, lag: .045, shift: .13, sink: .05, over: .12, wind: 1, hit: 1.1, rest: 1, stop: 1.15, knock: 1.1 },
+    snappy: { name: "SNAPPY", hips: .22, chest: .34, lag: .015, shift: .08, sink: .02, over: .2, wind: 1.35, hit: 1.25, rest: 1.35, stop: .8, knock: .9 },
+    heavy:  { name: "HEAVY", hips: .5, chest: .62, lag: .07, shift: .2, sink: .13, over: .24, wind: .68, hit: 1.15, rest: .78, stop: 1.7, knock: 1.45 },
+    flow:   { name: "FLOWING", hips: .55, chest: .75, lag: .09, shift: .12, sink: .06, over: .1, wind: .95, hit: .95, rest: 1.15, stop: .7, knock: 1 } };
+  const LIM = { knee: 142 * DEG, elbow: 146 * DEG, wrist: 70 * DEG, ankleUp: 32 * DEG, ankleDown: 58 * DEG };   // (CDC's normal ranges: knee 142, elbow 150; a wrist about 70 to 80)
+  const o = { on: true, style: "body", STYLES, WHO, LIM };
+
+  o.setup = (THREE, api) => {                        // api: hinge(t, s, front, side) → the two bones' turns, the game's hmHinge
+    const V3 = THREE.Vector3, Q4 = THREE.Quaternion, UP = new V3(0, 1, 0), DOWN = new V3(0, -1, 0), X1 = new V3(1, 0, 0), Z1 = new V3(0, 0, 1), SD = ["L", "R"];
+    const rv = q => { const s = q.w < 0 ? -1 : 1, v = new V3(q.x * s, q.y * s, q.z * s), l = v.length(); return l < 1e-7 ? v.set(0, 0, 0) : v.multiplyScalar(2 * Math.atan2(l, q.w * s) / l); };   // (a turn as axis x angle, the short way)
+    const qv = v => { const l = v.length(); return l < 1e-7 ? new Q4() : new Q4().setFromAxisAngle(v.clone().divideScalar(l), l); };
+    const about = (ax, a) => new Q4().setFromAxisAngle(ax, a);
+
+    // the shape of her, for clipping: a capsule round each bone, measured once off the model's own skin (the 60th percentile of how far the skin is from the bone)
+    const SEG = { hips: "spine", spine: "chest", chest: "head", head: null, forearmL: "handL", forearmR: "handR", handL: null, handR: null, thighL: "shinL", thighR: "shinR", shinL: "footL", shinR: "footR", footL: null, footR: null };
+    function shape(M) {
+      const pts = {}, C = {}; M.hold.traverse(m => { if (!m.isSkinnedMesh) return; const g = m.geometry, P = g.attributes.position, I = g.attributes.skinIndex, W = g.attributes.skinWeight; if (!P || !I || !W) return;
+        for (let v = 0, st = Math.max(1, Math.floor(P.count / 4000)); v < P.count; v += st) { let bj = 0, bw = 0; for (let j = 0; j < 4; j++) { const w = W.getComponent(v, j); if (w > bw) { bw = w; bj = I.getComponent(v, j); } }
+          const b = bw >= .6 && m.skeleton.bones[bj]; if (!b || !(b.name in SEG)) continue; (pts[b.name] || (pts[b.name] = [])).push(new V3().fromBufferAttribute(P, v).applyMatrix4(m.bindMatrix).applyMatrix4(m.skeleton.boneInverses[bj])); } });
+      const k = M.hk ?? M.hold.scale.y;
+      for (const n in SEG) { const p = pts[n]; if (!p || p.length < 6) continue; const e = SEG[n] ? M.B[SEG[n]].position : null; let a = new V3(), b = e ? e.clone() : null;
+        if (!b || b.length() < 1e-4) { a = p.reduce((s, q) => s.add(q), new V3()).divideScalar(p.length); b = a.clone(); }
+        const d = b.clone().sub(a), L = d.lengthSq(), ds = p.map(q => q.distanceTo(a.clone().addScaledVector(d, L ? clamp(q.clone().sub(a).dot(d) / L, 0, 1) : 0))).sort((x, y) => x - y);
+        const inv = M.rest.get(M.B[n]).q.clone();                                       // (the bone's own frame to her body's, at rest: so a capsule turns with how far the bone has turned)
+        C[n] = { a: a.applyQuaternion(inv).multiplyScalar(k), b: b.applyQuaternion(inv).multiplyScalar(k), r: ds[Math.floor(ds.length * .6)] * k }; }
+      return C;
+    }
+    const _d1 = new V3(), _d2 = new V3(), _r = new V3(), _pa = new V3(), _pb = new V3();
+    function near(p1, q1, p2, q2, out) {               // the closest points of two segments: [the distance, how far along the first]; out: from the second to the first
+      const d1 = _d1.subVectors(q1, p1), d2 = _d2.subVectors(q2, p2), r = _r.subVectors(p1, p2), a = d1.dot(d1), e = d2.dot(d2), f = d2.dot(r), c = d1.dot(r); let s, t;
+      if (a < 1e-9) { s = 0; t = e < 1e-9 ? 0 : clamp(f / e, 0, 1); } else if (e < 1e-9) { t = 0; s = clamp(-c / a, 0, 1); }
+      else { const b = d1.dot(d2), den = a * e - b * b; s = den > 1e-9 ? clamp((b * f - c * e) / den, 0, 1) : 0; t = (b * s + f) / e; if (t < 0) { t = 0; s = clamp(-c / a, 0, 1); } else if (t > 1) { t = 1; s = clamp((b - c) / a, 0, 1); } }
+      _pa.copy(p1).addScaledVector(d1, s); _pb.copy(p2).addScaledVector(d2, t); if (out) out.subVectors(_pa, _pb); return [_pa.distanceTo(_pb), s];
+    }
+
+    // 1 no pops: x, v the difference still to die away (axis x angle, or a place), halved every hl seconds with its speed carried (Holden's spring damper)
+    const decay = (x, v, hl, dt) => { const y = 1.3863 / Math.max(hl, 1e-4), e = Math.exp(-y * dt), jx = v.x + x.x * y, jy = v.y + x.y * y, jz = v.z + x.z * y;
+      x.set(e * (x.x + jx * dt), e * (x.y + jy * dt), e * (x.z + jz * dt)); v.set(e * (v.x - jx * y * dt), e * (v.y - jy * y * dt), e * (v.z - jz * y * dt)); };
+    function calm(st, n, q, dt, lim, hl) {             // q: this frame's turn for part n. Further from last frame's than its speed explains (past lim, radians a 60th): the rest is taken up and let go of
+      const c = st.calm[n] || (st.calm[n] = { x: new V3(), v: new V3(), q: null, w: new V3() });
+      if (dt > 0) {
+        if (c.q) { const w = rv(q.clone().multiply(c.q.clone().invert())), j = w.clone().sub(c.w.clone().multiplyScalar(dt * 60)), k = dt * 60;
+          if (!c.go && j.length() > lim * k && w.length() > lim * k) { const out = c.o, want = qv(c.w.clone().multiplyScalar(k * .7)).multiply(out); c.x.copy(rv(want.multiply(q.clone().invert()))); c.v.set(0, 0, 0); c.go = true; } else { c.w.copy(w).divideScalar(k); c.go = false; } }   // (go: the frame after, its new speed's taken as it comes, or a fast swing would be held back every frame)
+        if (c.x.lengthSq() > 1e-8) decay(c.x, c.v, hl, dt); else c.x.set(0, 0, 0);
+        c.q = q.clone();
+      }
+      const r = c.x.lengthSq() > 1e-8 ? qv(c.x).multiply(q) : q.clone(); c.o = r.clone(); return r;
+    }
+
+    const fresh = () => ({ calm: {}, foot: [{}, {}], arm: [{ sw: 0, c: new V3() }, { sw: 0, c: new V3() }], dip: 0, dipV: 0, fall: 0, g: true, hy: null, bent: 0, hY: 0, cY: 0, cV: 0, dY: 0, sink: 0, run: 0, lead: 1, yaw: null, yv: 0, part: 0, t: 0 });
+    o.hitAt = S => S && S.hits && S.hits[0] ? S.hits[0].t0 : null;
+    o.rate = (p, S) => { const T = STYLES[o.style], h = o.hitAt(S); if (!o.on || !T || h === null || !S.dur) return 1; const a = p.atkT, e = S.hits[S.hits.length - 1].t1 ?? h + .08; return a < h - .03 ? T.wind : a < e ? T.hit : T.rest; };   // (how fast the blow's clock runs now)
+    o.styleNow = () => o.on ? STYLES[o.style] || STYLES.game : STYLES.game;
+    o.reset = p => { if (p) p.mv = null; };
+
+    // e: { M, W, H, dt, S (the strike's own data, or null), floorAt(x) her ground's height off her own feet at a world x, or null; big: which arm is her grown one, or -1 }
+    o.pose = (p, r, e) => {
+      const { M, W, H, dt } = e, B = M.B; if (!o.on || p.climb || p.sit || p.swim || p.dive || p.zip || p.crawl || p.ledge || p.dead || p.perch || p.ball || p.floatB || p.eat > 0 || p.heaveK > 0 || p.consSit || p.chair || p.tcPose) { p.mv = null; return; }
+      const st = p.mv || (p.mv = fresh()), P = WHO[r.id] || WHO.rose, sty = STYLES[o.style] || STYLES.game, atk = p.atkT >= 0 && !!p.atkKind, g = !!p.onGround, sp = Math.abs(p.vx || 0), run = g ? clamp(p.gaitAmt || 0, 0, 1) * ss(20, 90, sp) : 0;
+      st.t += dt; if (!M.mvC) { M.mvC = shape(M); M.mvR = n => M.rest.get(B[n]); }
+      const C = M.mvC, R = M.mvR, turn = (n, h) => W.get(B[n]).clone().multiply((h ? M.hang[n] : R(n).q).clone().invert());
+      const Bm = r.body.matrixWorld, Bi = new THREE.Matrix4().copy(Bm).invert(), yaw = r.yaw ? r.yaw.rotation.y : 0, big = e.big, flip = Math.abs(p.rot || 0) > .3 || Math.abs((p.out || {}).flip || 0) > .3 || Math.abs((p.out || {}).wheel || 0) > .3;
+      // the pose as it came: turns from rest, and where her ankles are
+      const D = {}; ["hips", "spine", "chest", "head"].forEach(n => { D[n] = turn(n); }); SD.forEach(s => { D["upperarm" + s] = turn("upperarm" + s, 1); D["forearm" + s] = turn("forearm" + s, 1); D["hand" + s] = turn("hand" + s, 1); D["thigh" + s] = turn("thigh" + s); D["shin" + s] = turn("shin" + s); D["foot" + s] = turn("foot" + s); });
+      const L1 = M.l1, L2 = M.l2, reach = L1 + L2 - .004, hip0 = i => M.thighOff[i].clone().applyQuaternion(D.hips).add(H);
+      const leg = SD.map((s, i) => { const h = hip0(i), k = h.clone().addScaledVector(DOWN.clone().applyQuaternion(D["thigh" + s]), L1), a = k.clone().addScaledVector(DOWN.clone().applyQuaternion(D["shin" + s]), L2), u = a.clone().sub(h).normalize(), v = k.clone().sub(h), cap = X1.clone().applyQuaternion(D["thigh" + s]); v.addScaledVector(u, -v.dot(u)); const kk = v.length() / L1; v.normalize().lerp(cap.addScaledVector(u, -cap.dot(u)).normalize(), 1 - ss(.05, .25, kk)); return { a, v: v.normalize(), low: r.feet[i].position.y }; });
+
+      const wr0 = SD.map((s, i) => { const c = R("chest").p.clone().sub(R("spine").p).applyQuaternion(D.spine).add(R("spine").p.clone().sub(R("hips").p).applyQuaternion(D.hips)).add(R("upperarm" + s).p.clone().sub(R("chest").p).applyQuaternion(D.chest)); return c.addScaledVector(DOWN.clone().applyQuaternion(D["upperarm" + s]), R("forearm" + s).p.distanceTo(R("upperarm" + s).p)).addScaledVector(DOWN.clone().applyQuaternion(D["forearm" + s]), R("hand" + s).p.distanceTo(R("forearm" + s).p)); }), hq0 = D["handL"].clone(), hq1 = D["handR"].clone();   // (her wrists as the pose has them: two hands on a hilt have to stay as far apart as this)
+
+      // 1 (the trunk calmer than the arms; nothing taken off a blow on its way to landing)
+      const h0 = atk ? o.hitAt(e.S) : null, into = atk && h0 !== null && p.atkT < h0 + .05;
+      ["hips", "spine", "chest", "head"].forEach(n => { D[n] = calm(st, n, D[n], dt, 9 * DEG, into ? .02 : .05); });
+      SD.forEach((s, i) => { if (i === big) return; ["upperarm", "forearm", "hand"].forEach(n => { D[n + s] = calm(st, n + s, D[n + s], dt, (into ? 48 : 20) * DEG, into ? .012 : .045); }); });
+
+      // 4 landings: the fall's speed goes into the hips, which sink and come back up; the chest folds after them, the head after that
+      if (dt > 0) { if (!g) st.fall = Math.max(0, p.vy || 0); if (g && !st.g && st.fall > 150) { st.dipV += st.fall / 40 * P.landK; st.fall = 0; } st.landT = g && !st.g ? 0 : (st.landT ?? 9) + dt; st.g = g;
+        for (let n = Math.ceil(dt * 120), h = dt / n; n > 0; n--) { st.dipV += (-P.landW * P.landW * st.dip - 2 * P.landZ * P.landW * st.dipV) * h; st.dip = clamp(st.dip + st.dipV * h, -.03, P.landMax); }
+        st.fold = lerp(st.fold || 0, st.dip, 1 - Math.exp(-dt * 16)); st.nod = lerp(st.nod || 0, st.fold, 1 - Math.exp(-dt * 12)); }
+      if (g) { D.spine.premultiply(about(Z1, -st.fold * .7)); D.chest.premultiply(about(Z1, -st.fold * 1.3)); D.head.premultiply(about(Z1, -st.nod * 1.1 + st.fold * .45)); }
+
+      if (dt > 0) { if (st.hIn !== undefined && Math.abs(H.y - st.hIn) > .06 * dt * 60) st.hOff = (st.hOff || 0) + st.hIn - H.y; st.hIn = H.y; st.hOff = (st.hOff || 0) * Math.exp(-dt / .05); } H.y += clamp(st.hOff || 0, -.3, .3);   // (the pose's hips dropping or rising all at once: taken over a few frames)
+      // 3 running: the hips lowest as a foot takes the weight, highest between steps; turned with the front leg, dropped on the lifted side; the chest against them, the head still
+      if (dt > 0) st.run += (run - st.run) * (1 - Math.exp(-dt / .07));
+      const rn = st.run, dx = leg[1].a.x - leg[0].a.x, dl = clamp(leg[1].a.y, 0, .5) - clamp(leg[0].a.y, 0, .5);
+      if (st.hy === null || !g) st.hy = H.y; else if (dt > 0) st.hy += (H.y - st.hy) * (1 - Math.exp(-dt / .16));
+      if (rn > .001) { const ph = ((p.gaitPh || 0) / Math.PI) % 1; H.y = lerp(H.y, st.hy - P.bounce * Math.cos(2 * Math.PI * (ph - .86)), rn);
+        const tw = clamp(dx * P.twist, -.26, .26) * rn, dr = clamp(dl * P.drop * 2, -.12, .12) * rn;
+        D.hips.premultiply(about(UP, tw)).premultiply(about(X1, dr)); D.spine.premultiply(about(X1, -dr * .3)); D.chest.premultiply(about(UP, -tw * P.counter)).premultiply(about(X1, -dr * .6)); }
+      if (g && rn < .5 && !atk) { const b = (1 - rn * 2) * P.sway; H.x += Math.sin(st.t * 1.15) * b; H.z += Math.sin(st.t * .74) * b; }   // (standing, her weight never quite still, over feet that are)
+      if (dt > 0) { const dy = st.yaw === null ? 0 : Math.atan2(Math.sin(yaw - st.yaw), Math.cos(yaw - st.yaw)); st.yaw = yaw; st.yv += (clamp(dy / dt, -14, 14) - st.yv) * (1 - Math.exp(-dt / .05)); }
+      if (Math.abs(st.yv) > .2) { D.head.premultiply(about(UP, st.yv * .018)); D.chest.premultiply(about(UP, st.yv * .010)); D.hips.premultiply(about(UP, -st.yv * .012)); }   // (turning round: the head looks first, the chest follows, the hips last)
+
+      // 7 the body behind the blow: the hips turned after the arm that's reaching, the chest a beat later and past it, the weight over onto the front foot
+      { const el = s => DOWN.clone().applyQuaternion(D["upperarm" + s]).add(DOWN.clone().applyQuaternion(D["forearm" + s])).x, on = atk && !flip && sty.chest ? 1 : 0;
+        if (dt > 0) { const w = 1 - Math.exp(-dt / .05), tgt = on ? clamp((el("R") - el("L")) * .5, -1, 1) : 0; st.hv = (tgt - st.hY) / Math.max(dt, .008); st.hY += (tgt - st.hY) * (1 - Math.exp(-dt / .03));
+          const k = 1 / Math.max(.02, sty.lag + .02); for (let n = Math.ceil(dt * 120), h = dt / n; n > 0; n--) { const z = 1 - Math.min(.55, sty.over * 1.8); st.cV += (k * k * 1.6 * (st.hY - st.cY) - 2 * z * k * 1.26 * st.cV) * h; st.cY += st.cV * h; }
+          const land = on && h0 !== null ? ss(h0 - .1, h0, p.atkT) * (1 - ss(h0 + .08, h0 + .3, p.atkT)) : 0; st.sink += (land - st.sink) * (1 - Math.exp(-dt / .035)); st.amt = (st.amt || 0) + (on - (st.amt || 0)) * w; }
+        if (st.amt > .005) { const T = sty; D.hips.premultiply(about(UP, st.hY * T.hips)); D.spine.premultiply(about(UP, (st.hY * T.hips + st.cY * T.chest) * .5)); D.chest.premultiply(about(UP, st.cY * T.chest)); D.head.premultiply(about(UP, st.cY * T.chest * .25));
+          if (g) { H.y -= st.sink * T.sink; H.x += st.sink * T.shift; D.spine.premultiply(about(Z1, -st.sink * T.sink * 1.1)); D.chest.premultiply(about(Z1, -st.sink * T.sink * 1.6)); } } }
+      if (g) { const room = Math.max(0, H.y + M.thighOff[0].y - M.ankY - .56 * (M.l1 + M.l2)); H.y -= st.dip > 0 ? room * (1 - Math.exp(-st.dip / Math.max(room, .02))) : Math.max(-.03, st.dip); }   // (already down low, there's less further to go)
+
+      // 2 feet. Each is on the ground (locked to a spot in the world) or on its way (the pose's own, taken up smoothly)
+      if (dt > 0) { st.slow = lerp(st.slow || 0, g && !atk && sp < (st.sp || 0) - 60 * dt ? 1 : 0, 1 - Math.exp(-dt / .035)); st.sp = sp; }
+      // turning round at speed: she's still sliding the old way with her body already the other. One foot goes down ahead of her and stays there while she comes to a stop over it; it's the one she then pushes off
+      const skid = g && !flip && !atk && !p.tackle && !p.dodge && p.hurtT <= 0 && (p.vx || 0) * (p.face || 1) < -45; if (dt > 0) st.skT = skid ? .22 : Math.max(0, (st.skT || 0) - dt); if (!skid) st.brk = null;
+      const stopping = st.slow > .5 && !skid, trav = !stopping && !skid && (run > .3 || (sp > 110 && !atk)), lead = atk ? 0 : clamp((p.vx || 0) * (p.face || 1) / 40 * .11, -.55, .55), mir = v => v.clone().applyMatrix4(Bm), inn = v => v.clone().applyMatrix4(Bi), tgt = [], pit = [0, 0], gnd = [0, 0]; H.y = Math.max(H.y, .3);
+      const fmin = Math.sqrt(L1 * L1 + L2 * L2 + 2 * L1 * L2 * Math.cos(LIM.knee)), fore = Math.sign((p.vx || 0) * (p.face || 1)) || 1;
+      if (skid && st.brk === null) { const at = SD.map((s, i) => ((st.foot[i].lock ? inn(st.foot[i].lock).x : (st.foot[i].out || leg[i].a).x) - hip0(i).x) * fore + (st.foot[i].lock ? .12 : 0)); st.brk = at[0] > at[1] ? 0 : 1; }
+      SD.forEach((s, i) => {
+        const F = st.foot[i], L = leg[i], hp = hip0(i), pose = L.a.clone(), ank = M.ankY; let t = pose.clone(), fl = 0;
+        if (e.floorAt && g) fl = e.floorAt(mir(pose).x) || 0;
+        if (!skid) F.brk = false;
+        const canLock = g && !flip && !p.tackle && !p.dodge && !(atk && sp > 330) && p.hurtT <= 0;
+        if (!canLock) { F.lock = null; F.done = false; }
+        else if (skid) { F.done = false; F.step = 0; F.yaw = yaw; const at = F.lock ? (inn(F.lock).x - hp.x) * fore : 0;
+          if (F.lock && (at < -reach * .62 || (i === st.brk && !F.brk && at < .1))) { F.lock = null; F.new = true; }
+          if (!F.lock && i === st.brk) { F.lock = mir(new V3(hp.x + Math.min(.62 * reach, .12 + sp * sp / 211200) * fore, ank + fl, pose.z)); F.new = true; F.st = 0; } if (i === st.brk) F.brk = true; }
+        else if (trav) {                           // running: down when it's within reach ahead, held till it's as far behind as she can still touch
+          const high = H.y - ank - fl + M.thighOff[i].y, rx = Math.sqrt(Math.max(.01, reach * reach * .995 - high * high));
+          const ahead = (pose.x - hp.x) * fore; if (F.done && (L.low > .16 || F.rel > .11)) { F.done = false; F.new = true; }
+          if (!F.lock && !F.done && L.low < .14 && ahead > 0 && ((ahead > rx && L.low < .03) || ahead < (F.ah ?? 9) - .01)) { F.lock = mir(new V3(hp.x + Math.min(ahead, rx) * fore, ank + fl, pose.z)); F.yaw = yaw; F.new = true; F.st = 0; }
+          F.ah = ahead;
+        } else {                                       // standing, or in a blow: held where it is; past a comfortable distance from where the pose wants it, a step
+          F.done = false; const down = L.low < .07 || st.skT > 0 || ((st.landT < .25 || stopping) && !atk);
+          if (!F.lock && down && !(F.step > 0)) { const w = mir(new V3((F.out || pose).x, ank + fl, (F.out || pose).z)); F.lock = w; F.yaw = yaw; F.new = true; }
+          else if (F.lock && !down) F.lock = null;
+          else if (F.lock) { const c = inn(F.lock), far = Math.hypot(c.x - pose.x - lead, c.z - pose.z), other = st.foot[1 - i], lim = atk ? .13 : .085 + Math.abs(lead) * .5 + (st.skT > 0 ? .3 : 0); if (st.skT > 0) F.yaw = yaw; if ((far > lim && (st.dip < .07 || sp > 60) && !(other.step > .3)) || (far > .8 && (st.dip < .07 || sp > 60)) || Math.abs(Math.atan2(Math.sin(yaw - F.yaw), Math.cos(yaw - F.yaw))) > .9) { F.lock = null; F.step = 1; F.hop = clamp(far * .32, .025, .1); } } }
+        if (F.step > 0 && dt > 0) { F.step -= dt / (P.stepT * (atk ? .7 : 1)); if (F.step <= 0) F.step = 0; }
+        if (!g && !flip && !atk && (p.vy || 0) > 0 && e.drop < 3.4) { const k = 1 - ss(.5, 3.4, e.drop); t.y = lerp(t.y, ank + (i ? 0 : .04), k); t.x = lerp(t.x, hp.x + (st.lead * (p.face || 1) * (i ? 1 : -1) > 0 ? .3 : -.28), k * .9); }   // (coming down: her legs reach for the ground, one a little before the other, the foot she stands with in front in front)
+        if (F.lock) { t = inn(F.lock); if (dt > 0) F.st = (F.st || 0) + dt;
+          const c0 = hp.clone(); let ph = 0; const toe = .15;                        // (past her reach behind: up onto the ball of the foot, as far as an ankle and toes let it)
+          if (trav && (t.x - hp.x) * fore < 0) { const ball = t.clone(); ball.x += toe * fore; ball.y -= ank; for (; ph < 1.05; ph += .05) { const q = t.clone().sub(ball).applyAxisAngle(Z1, -ph * fore).add(ball); if (q.distanceTo(c0) <= reach * .985) { t = q; break; } } if (ph >= 1.05) { F.lock = null; F.done = true; F.rel = 0; ph = 0; F.new = true; } }
+          if (trav && F.lock && (t.x - hp.x) * fore > reach) { F.lock = null; t = pose.clone(); F.new = true; }
+          pit[i] = -ph * fore; gnd[i] = F.lock ? 1 : 0; }
+        if (F.done && trav) { F.rel += dt; t.set(Math.min(pose.x * fore, hp.x * fore - .42 - F.rel * 1.2) * fore, Math.max(pose.y, ank + .05 + Math.min(.13, F.rel * 1.6)), pose.z); }   // (just off the ground: on up and back behind her till the pose's own swing has caught up, never forward along the ground)
+        if (!F.lock && g) { t.y = Math.max(t.y + fl, ank + fl); if (skid) { t.x = hp.x - fore * .16; t.y = ank + fl + .13; } else if (!trav && !atk) { t.x += lead; if (F.step > 0 || st.landT < .4 || stopping) t.y = ank + fl; } } if (F.step > 0) t.y += Math.sin(Math.PI * F.step) * F.hop;   // (slowing down or shuffling: she steps to where her weight will be, not where it is)
+        { const mn = fmin * 1.04, dv = t.clone().sub(hp), dh = Math.hypot(dv.x, dv.z), need = Math.sqrt(Math.max(0, mn * mn - dv.y * dv.y)); if (dh < need) t.x = hp.x + (F.sg = Math.abs(dv.x) > .07 ? Math.sign(dv.x) : F.sg || 1) * Math.sqrt(Math.max(0, need * need - dv.z * dv.z)); }   // (right under her with the hips low: out a little, not a knee folded past its limit)
+        // the switch between the two, and any other jump of the foot, taken up smoothly
+        F.x = F.x || new V3(); F.v = F.v || new V3();
+        if (dt > 0) { const k = dt * 60, lim = (trav ? .34 : .13) * k; if (F.out) { const j = t.clone().sub(F.in || t), jv = j.clone().sub(F.iv || (F.iv = new V3()).copy(j)); F.iv.copy(j); if (F.new || F.was !== !!F.lock || ((!F.go || jv.length() > lim * 2.2) && jv.length() > lim && j.length() > lim)) { const carry = F.lock ? inn(F.world) : F.out.clone(); F.x.copy(carry).sub(t); if (F.lock) F.x.multiplyScalar(.75); if (F.x.length() > 1.4) F.x.set(0, 0, 0); F.v.set(0, 0, 0); F.go = true; } else F.go = false; }
+          F.new = false; F.was = !!F.lock; F.in = t.clone(); if (F.x.lengthSq() > 1e-8) decay(F.x, F.v, F.lock ? .018 : into ? .02 : .04, dt); }
+        t.add(F.x); if (g && !flip) t.y = Math.max(t.y, ank + fl - .02); tgt[i] = t; F.fl = fl;
+      });
+      if (g && run < .1 && !atk && gnd[0] && gnd[1] && Math.abs(tgt[1].x - tgt[0].x) > .15) st.lead = Math.sign(tgt[1].x - tgt[0].x) * (p.face || 1);
+      // 6 legs: shins and boots that would go through each other, parted (a foot that's down stays; the other goes round it)
+      if (C.footL && C.footR && !flip) { const rr = C.shinL.r + C.shinR.r, d = tgt[0].clone().sub(tgt[1]); let want = 0; const flat = Math.hypot(d.x, d.y); if (flat < rr * 1.7) want = Math.max(0, rr * 1.2 - Math.abs(d.z)) * (1 - ss(rr * .9, rr * 1.7, flat));
+        if (dt > 0) st.part += (want - st.part) * (1 - Math.exp(-dt / (want > st.part ? .025 : .1))); if (st.part > .001) { const s0 = d.z >= 0 && Math.abs(d.z) > .02 ? 1 : M.thighOff[0].z >= M.thighOff[1].z ? 1 : -1, a = gnd[0] && !gnd[1] ? 0 : gnd[1] && !gnd[0] ? 1 : .5; tgt[0].z += s0 * st.part * a; tgt[1].z -= s0 * st.part * (1 - a); } }
+      // the hips no higher than a foot that's down can reach, eased, so a planted foot stays planted
+      { let over = 0; SD.forEach((s, i) => { if (!gnd[i]) return; const h = hip0(i), t = tgt[i], hz = Math.hypot(t.x - h.x, t.z - h.z), m = t.y + Math.sqrt(Math.max(.02, reach * reach * .985 - hz * hz)); over = Math.max(over, h.y - m); }); over = clamp(over, 0, .16); if (dt > 0) st.bent += (over - st.bent) * (1 - Math.exp(-dt / (over > st.bent ? .02 : .09))); H.y -= g ? st.bent : 0; }
+      SD.forEach((s, i) => {
+        const F = st.foot[i], h = hip0(i); let t = tgt[i];
+        const hx = X1.clone().applyQuaternion(D.hips), hy = UP.clone().applyQuaternion(D.hips), hz = Z1.clone().applyQuaternion(D.hips), side = clamp(leg[i].v.dot(hz), -.5, .5);
+        const bend = t => { const u = t.clone().sub(h), d = clamp(u.length(), fmin, reach); u.normalize();   // (5: a knee folds 142 degrees at most)
+          const v = hx.clone().multiplyScalar(-u.dot(hy)).addScaledVector(hy, u.dot(hx)).normalize().addScaledVector(hz, side); v.addScaledVector(u, -v.dot(u)).normalize();   // (the knee points the way her hips face, turned up as the leg lifts forward, down as it goes back: so it can never flip over. Only its turn out to the side is the pose's)
+          const ca = clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1), k = h.clone().addScaledVector(u, L1 * ca).addScaledVector(v, L1 * Math.sqrt(1 - ca * ca)), a = h.clone().addScaledVector(u, d), tt = k.clone().sub(h).normalize(), ts = a.clone().sub(k).normalize();
+          return { v, a, k, tt, ts, lean: Math.atan2(-ts.x, -ts.y) }; };
+        // an ankle bends the shin over the foot so far and no further: past it the heel comes up and she's on the ball of that foot
+        { let want = 0; const roll = ph => { const b = t.clone(); b.x += .15; b.y -= M.ankY; return t.clone().sub(b).applyAxisAngle(Z1, -ph).add(b); }; if (gnd[i]) while (want < 1.3 && bend(roll(want)).lean - want + pit[i] > LIM.ankleUp) want += .06;
+          F.heel = F.heel || 0; if (dt > 0) F.heel += (want - F.heel) * (1 - Math.exp(-dt / .03)); if (F.heel > .01) t = roll(F.heel); if (gnd[i]) pit[i] -= F.heel; }
+        const { v, a, tt, ts } = bend(t);
+        const s0 = DOWN.clone().applyQuaternion(D["shin" + s]), [qT, qS] = api.hinge(tt, ts, v.clone().addScaledVector(tt, -v.dot(tt)).normalize(), -1); D["thigh" + s] = qT; D["shin" + s] = qS;
+        let ft = D["foot" + s]; const sw = Math.atan2(ts.y, ts.x) - Math.atan2(s0.y, s0.x); const near0 = !g || flip ? 0 : trav ? ss(-.42, 0, (t.x - h.x) * fore) * (1 - ss(.45, .9, t.y - M.ankY - F.fl)) * (F.done ? 0 : 1) : 1 - ss(.1, .3, t.y - M.ankY - F.fl), kf = Math.max(gnd[i], near0); if (!gnd[i]) pit[i] = trav ? .2 * near0 : 0; F.k = F.k === undefined ? kf : dt > 0 ? F.k + (kf - F.k) * (1 - Math.exp(-dt / .03)) : F.k;   // (about to land: the toe comes up, the heel leads)
+        ft = about(Z1, Math.atan2(Math.sin(sw), Math.cos(sw)) * .8).multiply(ft); const flat = about(Z1, pit[i]).multiply(about(UP, rv(D.hips).y * .4)); ft.slerp(flat, F.k * (run > .3 || atk ? .95 : .75)); D["foot" + s] = calm(st, "foot" + s, ft, dt, 16 * DEG, .035);
+        if (g && !flip && !gnd[i]) { const fx = X1.clone().applyQuaternion(D["foot" + s]), dn = Math.asin(clamp(-fx.y, -1, 1)), ok = Math.asin(clamp((a.y - F.fl - M.ankY * .75) / (M.ankY * 1.5), .12, 1)); if (dn > ok) D["foot" + s] = about(Z1, (dn - ok) * Math.sign(fx.x || 1)).multiply(D["foot" + s]); }   // (a foot in the air near the ground: the toe no lower than the ground)
+        { const fx = X1.clone().applyQuaternion(D["foot" + s]), rel = Math.atan2(-ts.x, -ts.y) - Math.atan2(-fx.y, Math.hypot(fx.x, fx.z) * (fx.x < 0 ? -1 : 1)), r1 = Math.atan2(Math.sin(rel), Math.cos(rel)), ex = r1 - clamp(r1, -LIM.ankleDown, LIM.ankleUp + .06); p.mvAnk = p.mvAnk || [0, 0]; p.mvAnk[i] = r1 - ex; if (ex && !flip) D["foot" + s] = about(Z1, -ex).multiply(D["foot" + s]); }
+        F.out = a; F.world = mir(a); p.mvKnee = Math.max(i ? p.mvKnee : 0, Math.acos(clamp(tt.dot(ts), -1, 1)));
+      });
+
+      // 5, 6 arms: where they are now, then swung clear of her own body
+      const at = {}; at.hips = H.clone(); const child = (n, par) => { at[n] = R(n).p.clone().sub(R(par).p).applyQuaternion(D[par]).add(at[par]); }; child("spine", "hips"); child("chest", "spine"); child("head", "chest"); SD.forEach((s, i) => { child("upperarm" + s, "chest"); const h = hip0(i); at["thigh" + s] = h; at["shin" + s] = h.clone().addScaledVector(DOWN.clone().applyQuaternion(D["thigh" + s]), L1); });
+      const cap = n => C[n] && { a: C[n].a.clone().applyQuaternion(D[n]).add(at[n]), b: C[n].b.clone().applyQuaternion(D[n]).add(at[n]), r: C[n].r }, body = ["chest", "spine", "hips", "head", "thighL", "thighR"].map(cap).filter(Boolean), GIVE = [.8, .88, .92, .88, 1, 1];   // (GIVE: how close each may come, of the two thicknesses: clothes and flesh touch and press in, the head's hair less)
+      const A = SD.map((s, i) => { const la = R("forearm" + s).p.distanceTo(R("upperarm" + s).p), lf = R("hand" + s).p.distanceTo(R("forearm" + s).p), S = at["upperarm" + s], E = S.clone().addScaledVector(DOWN.clone().applyQuaternion(D["upperarm" + s]), la); return { s, i, la, lf, S, E, W: E.clone().addScaledVector(DOWN.clone().applyQuaternion(D["forearm" + s]), lf), rf: (C["forearm" + s] || { r: .08 }).r * .92, rh: (C["hand" + s] || { r: .05 }).r + .03 }; });
+      const pr = r.prop, sword = !!(pr && pr.kind === "sword"), pi = r.spec.outfit.prop && r.spec.outfit.prop.side === "left" ? 0 : r.spec.outfit.prop && r.spec.outfit.prop.side === "near" ? (p.face > 0 ? 1 : 0) : 1, two = sword && ((p.out || {}).grip || 0) > .2, n = new V3();
+      if (dt > 0) st.guard = lerp(st.guard || 0, p.block && !atk ? 1 : 0, 1 - Math.exp(-dt / (p.block ? .05 : .12)));
+      A.sort((a, b) => (b.i === pi) - (a.i === pi)).forEach(a => {   // (the sword hand first, so the other can find the hilt)
+        if (a.i === big) return; const K = st.arm[a.i], held = two || (sword && a.i === pi && atk);   // (held: its hand is where the sword needs it, so only the elbow moves)
+        if (two && a.i !== pi) { const m = A[0], dq = D["hand" + m.s].clone().multiply((pi ? hq1 : hq0).clone().invert()), w = wr0[a.i].clone().sub(wr0[pi]).applyQuaternion(dq).add(m.W); K.grip = w.sub(a.W); } else K.grip = null;
+        const E0 = a.E.clone(), W0 = a.W.clone(); if (K.grip) W0.add(K.grip); const gd = held ? 0 : st.guard || 0; W0.x += gd * a.la * (sword ? .75 : 1.25); W0.y -= gd * a.la * (sword ? .1 : .6); if (gd > .001) E0.sub(a.S).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(a.W.clone().sub(a.S).normalize(), W0.clone().sub(a.S).normalize())).add(a.S);   // (blocking: the guard held out in front of her face, not in it)
+        const cost = (E, Wr, push) => { let c = 0; const e2 = E.clone().lerp(Wr, .25); body.forEach((b, j) => { let m = (b.r + a.rf) * GIVE[j], [d] = near(e2, Wr, b.a, b.b, n); if (d < m) { c += m - d; if (push) push.addScaledVector(n.lengthSq() > 1e-8 ? n.normalize() : n.set(0, 0, a.i ? 1 : -1), m - d); } m = (b.r + a.rh) * GIVE[j]; [d] = near(Wr, Wr, b.a, b.b, n); if (d < m) { c += (m - d) * .7; if (push) push.addScaledVector(n.lengthSq() > 1e-8 ? n.normalize() : n.set(0, 0, a.i ? 1 : -1), (m - d) * .7); } }); return c; };
+        const ax = W0.clone().sub(a.S).normalize(), spin = an => E0.clone().sub(a.S).applyAxisAngle(ax, an).add(a.S), c0 = cost(E0, W0); let best = 0, bc = c0 + Math.abs(K.sw) * .012;
+        if (c0 > .004 || Math.abs(K.sw) > .02) for (let q = -5; q <= 5; q++) { const an = q * .24, c = cost(spin(an), W0) + Math.abs(an) * .016 + Math.abs(an - K.sw) * .012; if (c < bc - 1e-4) { bc = c; best = an; } }
+        if (dt > 0) K.sw += (best - K.sw) * (1 - Math.exp(-dt / (Math.abs(best) > Math.abs(K.sw) ? .03 : .11)));
+        const tot = new V3(); if (!held) { let E = spin(K.sw), Wr = W0.clone(); for (let q = 0; q < 8; q++) { const ps = new V3(); if (cost(E, Wr, ps) < .003) break; ps.x *= .6; ps.multiplyScalar(.85); tot.add(ps); if (tot.length() > .5) tot.setLength(.5); Wr = W0.clone().add(tot); } }
+        if (dt > 0) K.c.lerp(tot, 1 - Math.exp(-dt / (tot.length() > K.c.length() ? .022 : .1)));
+        const moved = gd > .01 || !!K.grip || Math.abs(K.sw) > .004 || K.c.lengthSq() > 1e-6, emin = Math.sqrt(a.la * a.la + a.lf * a.lf + 2 * a.la * a.lf * Math.cos(LIM.elbow)), dn = W0.distanceTo(a.S);
+        if (moved || dn < emin) { const Wr = W0.clone().add(K.c), u = Wr.clone().sub(a.S), d = clamp(u.length(), emin, a.la + a.lf - .003); u.normalize(); const v = spin(K.sw).sub(a.S); v.addScaledVector(u, -v.dot(u)); if (v.lengthSq() < 1e-6) v.copy(X1).negate(); v.normalize();
+          const ca = clamp((a.la * a.la + d * d - a.lf * a.lf) / (2 * a.la * d), -1, 1), E = a.S.clone().addScaledVector(u, a.la * ca).addScaledVector(v, a.la * Math.sqrt(1 - ca * ca)), Wn = a.S.clone().addScaledVector(u, d);
+          const t = E.clone().sub(a.S).normalize(), s = Wn.clone().sub(E).normalize(), f = v.clone().negate(); const fo = DOWN.clone().applyQuaternion(D["forearm" + a.s]), [qU, qF] = api.hinge(t, s, f.addScaledVector(t, -f.dot(t)).normalize(), 1); D["upperarm" + a.s] = qU; D["forearm" + a.s] = qF;
+          if (!held) D["hand" + a.s].premultiply(new Q4().setFromUnitVectors(fo, s)); a.E = E; a.W = Wn; }
+        if (!(sword && (a.i === pi || two))) { const f = DOWN.clone().applyQuaternion(D["forearm" + a.s]), h = DOWN.clone().applyQuaternion(D["hand" + a.s]), an = f.angleTo(h); if (an > LIM.wrist) { const x = h.clone().cross(f).normalize(); D["hand" + a.s].premultiply(about(x, an - LIM.wrist)); } }   // (5: a free hand bends no more than 70 degrees off its forearm; one on the sword is the blade's)
+      });
+
+      const put = (n, h) => W.set(B[n], D[n].clone().multiply(h ? M.hang[n] : R(n).q)); ["hips", "spine", "chest", "head"].forEach(n => put(n)); SD.forEach((s, i) => { ["thigh", "shin", "foot"].forEach(n => put(n + s)); if (i !== big) ["upperarm", "forearm", "hand"].forEach(n => put(n + s, 1)); });
+    };
+    return o;
+  };
+  return o;
+})();

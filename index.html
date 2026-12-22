@@ -727,6 +727,7 @@
   }
 </style>
 <script src="charkit.js?v=20261213a"></script>
+<script src="movelab.js?v=20261222d"></script>
 <script src="characters.js?v=20261014t"></script>
 <script src="shading.js?v=20261109d"></script>
 <script src="score.js?v=20261121w"></script>
@@ -737,7 +738,7 @@
 <script src="levelkit.js?v=20261120c"></script>
 <script src="level-edits.js?v=0"></script>
 <script src="models/models.js?v=20261121104217"></script>
-<script src="models/heroes.js?v=20261121104217"></script>
+<script src="models/heroes.js?v=20261222161500"></script>
 <script src="story.js?v=20261018a"></script>
 <script src="shore.js?v=20261015a" defer></script>
 <script src="ambience.js?v=20261018a" defer></script>
@@ -976,6 +977,14 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { clone as heroClone } from "three/addons/utils/SkeletonUtils.js";   // (three's copier for a model with bones: the heroes made as models, heroModelAttach)
 window.BERRY_BOOT = 1;                       // (three.js is here: the loading card's watchdog stands down)
+// ?beachtest (Starky, 2026-12-22: "a 1-room version of berry beach that implements what you learned and I can move around and test it with both rose and camila and a
+// couple enemies that respawn"): the game opens straight into one flat stretch of the beach, with movelab.js over the girls' models. null in the game itself: every
+// line that asks for BT is skipped. The room, its panel and its respawns: beachTestBoot, at the end
+const BT = window.BERRY_BEACHTEST || /[?&]beachtest(&|$)/.test(location.search) ? { mv: null, slow: 1, foes: true, respawn: 2.5 } : null;
+// the movement (movelab.js) in every level, with the BODY FIRST blows: the test room's, the default since 2026-12-22 (Starky: "it feels much better, way better", then
+// yes to it in the main game). ?oldmove: as it was before
+const MOVE = window.BerryMove && !/[?&]oldmove(&|$)/.test(location.search) ? window.BerryMove.setup(THREE, { hinge: (...a) => hmHinge(...a) }) : null;
+const moveBlow = kind => !!(MOVE && rig && rig.hm && kind !== "stomp" && !partBlow && !shotNow && player && player.atkT >= 0);   // (one of Rose's or Camila's own blows: the style's freeze and push are for those)
 const OUTLINES = false;   // soft, outline-free look
 // ── characters made as 3D models: .glb files from Blender in models/, packed into models/models.js by .claude/berry-tools/make_models_js.py (the user, 2026-11-18: "I eventually want all the models to be this way")
 const readModels = (pack, into) => Promise.race([Promise.all(Object.entries(pack || {}).map(([id, b64]) => new Promise(ok => { const no = e => { console.warn("the model " + id + " did not read", e); ok(); };
@@ -1312,17 +1321,25 @@ const frameRT = new THREE.WebGLRenderTarget(1, 1, { samples: 4 }); frameRT.textu
 frameRT.texture.colorSpace = THREE.SRGBColorSpace;
 function sizeRT() { const d = renderer.getPixelRatio(); frameRT.setSize(Math.floor(innerWidth * d), Math.floor(innerHeight * d)); }
 sizeRT();
+// PINK (the default since 2026-12-14; ?nopink for the old look): the green taken out of the characters' colour (Starky, 2026-12-14: "there's a certain green tint to the game that I think needs more magenta/pink
+// instead. the blue of june's outfit looks too green and the skin on the girls almost sickly"). Round 2, the look he approved (Berry Blade/HANDOFF.md task 2,
+// Drive: Berry Blade/colour-fix-2026-12-14/colour-fix-round-2.jpg): the characters only, the scenery as it is, the beach's sand a little warmer (golden, not pink).
+// Built behind ?pink first; made the default on his yes (2026-12-14: "make it the default"). ?nopink shows the game as it was before, to compare. Four parts: the filmic step keeps a character's hue (gradeMat, pinkHue),
+// the characters' own lights off yellow-green (pinkSky/pinkGround, round every drawing of the actors), the two grade tints less blue-taking on them, the sand (buildBeach)
+const PINK = !/[?&]nopink(&|$)/.test(location.search);
 const gradeScene = new THREE.Scene(), gradeCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 const gradeMat = new THREE.ShaderMaterial({
-  uniforms: { tpx: { value: new THREE.Vector2(1, 1) }, pstep: { value: 1 }, gtime: { value: 0 }, paper: { value: 1 }, soft: { value: 0 }, softR: { value: 1 }, tex: { value: frameRT.texture }, clayT: { value: 0 }, clayX: { value: 1.75 }, tintC: { value: new THREE.Vector3(1, 1, 1) }, tintAmt: { value: 0 }, warm: { value: 1 }, ruin: { value: 0 }, gbc: { value: 0 }, bloom: { value: 0 }, dim: { value: 0 }, bgTex: { value: null }, bgOn: { value: 0 }, bgA: { value: 3.2 }, scr: { value: 1.78 }, bgOff: { value: 0 }, bgPer: { value: 1 }, bgDep: { value: null }, bgSoft: { value: 0 }, bgR: { value: 1 }, bgNF: { value: new THREE.Vector2(.1, 300) }, bgZ: { value: new THREE.Vector2(24, 44) }, nite: { value: 0 } },
+  uniforms: { tpx: { value: new THREE.Vector2(1, 1) }, pstep: { value: 1 }, gtime: { value: 0 }, paper: { value: 1 }, soft: { value: 0 }, softR: { value: 1 }, tex: { value: frameRT.texture }, clayT: { value: 0 }, chr: { value: 0 }, clayX: { value: 1.75 }, tintC: { value: new THREE.Vector3(1, 1, 1) }, tintAmt: { value: 0 }, warm: { value: 1 }, ruin: { value: 0 }, gbc: { value: 0 }, bloom: { value: 0 }, dim: { value: 0 }, bgTex: { value: null }, bgOn: { value: 0 }, bgA: { value: 3.2 }, scr: { value: 1.78 }, bgOff: { value: 0 }, bgPer: { value: 1 }, bgDep: { value: null }, bgSoft: { value: 0 }, bgR: { value: 1 }, bgNF: { value: new THREE.Vector2(.1, 300) }, bgZ: { value: new THREE.Vector2(24, 44) }, nite: { value: 0 } },
   vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }",
   fragmentShader: `
     uniform float soft, softR;   // (BIG SCREENS: how far into the softening (0 on a phone), and the size of one phone-like pixel in frame pixels)
     uniform sampler2D tex, bgTex; uniform float clayT, clayX; uniform vec2 tpx; uniform vec3 tintC; uniform float tintAmt, warm, bgOn, bgA, scr, bgOff, bgPer, ruin, bloom, dim, pstep, gtime, gbc, paper; varying vec2 vUv;
+    uniform float chr;   // (PINK: 1 when this frame's alpha marks the characters (gbcMark before them), so they get their own colour treatment; 0, the game as before)
     uniform sampler2D bgDep; uniform float bgSoft, bgR, nite; uniform vec2 bgNF, bgZ;   // (the backgrounds' softness: the scene's depth, how soft, how far round; night's own colour)
     float bgFar(vec2 u) { float d = texture2D(bgDep, u).x; return smoothstep(bgZ.x, bgZ.y, bgNF.x * bgNF.y / (bgNF.y - d * (bgNF.y - bgNF.x))); }   // (0 in the play, up to 1 far behind it: the depth back to distance)
     float bgFarN(vec2 u) { vec2 o = tpx; return min(bgFar(u), min(min(bgFar(u + vec2(o.x, 0.0)), bgFar(u - vec2(o.x, 0.0))), min(bgFar(u + vec2(0.0, o.y)), bgFar(u - vec2(0.0, o.y))))); }   // (far only if its neighbours are too: a character's outline, and the pixel just past it, never softened. The user, 2026-11-10: "the game is still fuzzy on the characters and not just the background", "it was fine until I asked for background s to be blurred")
     float bgMoat(vec2 u, float r) { float m = 1.0; for (int i = 0; i < 12; i++) { float a = float(i) * .5236; m = min(m, bgFar(u + vec2(cos(a), sin(a)) * tpx * r)); } return m; }   // (none within the blur's reach of a character either: the sea just past her outline took her colours, so her edge looked soft where it crossed it. The user, 2026-11-10: "the blur starteed towrads the top of her head in the first beach screen", "it's still blurry when you jump up")
+    vec3 pinkHue(vec3 o, vec3 tm, float k) { if (k <= 0.0) return tm; float omx = max(o.r, max(o.g, o.b)), omn = min(o.r, min(o.g, o.b)), tmx = max(tm.r, max(tm.g, tm.b)), tmn = min(tm.r, min(tm.g, tm.b)); if (omx - omn > .0001) tm = mix(tm, tmn + (o - omn) / (omx - omn) * (tmx - tmn), k); return tm; }   // PINK: the filmic step squeezes a bright colour's channels together (green catching up with blue: her blue went turquoise; with red: peach went yellow). On a character (k), its middle channel put back where the colour had it, the tone map's brightness and spread kept
     vec3 toSRGB(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - .055, step(.0031308, c)); }
     float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     float vnoise(vec2 p) { vec2 i = floor(p), u = fract(p); u = u * u * (3.0 - 2.0 * u); return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y); }
@@ -1334,12 +1351,12 @@ const gradeMat = new THREE.ShaderMaterial({
       float kf = bgSoft > 0.0 && gbc <= 0.0 ? bgFarN(vUv) : 0.0; if (kf > .002) kf = min(kf, bgMoat(vUv, max(bgR, softR * .6) + 1.5)); { float k = kf; if (k > .002) { vec2 o = tpx * bgR; vec3 s = f.rgb; float ws = 1.0; for (int i = 0; i < 6; i++) { float a = float(i) * 1.0472 + .52; vec2 u = vUv + vec2(cos(a), sin(a)) * o; float w = bgFar(u); s += texture2D(tex, u).rgb * w; ws += w; } f.rgb = mix(f.rgb, s / ws, k * bgSoft); } }   // THE BACKGROUNDS, a touch soft: what's far behind the play, a little blurred (each neighbour only if it's far too, so no one's outline smears into it). The user, 2026-11-09: "can we add just the slightest softenss to all backgrounds?"
       if (soft > 0.0 && kf > .002) { vec2 o = tpx * softR * .6; vec3 b = f.rgb; float wb = 1.0; for (int i = 0; i < 4; i++) { vec2 u = vUv + (i == 0 ? o : i == 1 ? -o : i == 2 ? vec2(o.x, -o.y) : vec2(-o.x, o.y)); float w = bgFar(u); b += texture2D(tex, u).rgb * w; wb += w; } f.rgb = mix(f.rgb, b / wb, .5 * soft * kf); }   // (kf: only what's far behind the play now, the play itself sharp again; no depth, none: the user, 2026-11-09 "even the player's plane is soft focused now") BIG SCREENS: the edges a little soft, as small as they look on a phone (its alpha kept sharp; each tap only if it's far too, 2026-11-10) (the user, 2026-11-09: "in small screens it looks great but in a bigger screen, it has a sort of regular 3d feel that takes away from the artifice of the clay")
       if (clayT > 0.0) { vec3 a = mat3(.59719, .07600, .02840, .35458, .90834, .13383, .04823, .01566, .83777) * (max(f.rgb, 0.0) * clayX); a = (a * (a + .0245786) - .000090537) / (a * (.983729 * a + .432951) + .238081);   // (CLAY LOOK: filmic, the mockup's ACES)
-        f.rgb = mix(f.rgb, clamp(mat3(1.60475, -.10208, -.00327, -.53108, 1.10813, -.07276, -.07367, -.00605, 1.07602) * a, 0.0, 1.0), clayT); }
+        f.rgb = mix(f.rgb, pinkHue(max(f.rgb, 0.0), clamp(mat3(1.60475, -.10208, -.00327, -.53108, 1.10813, -.07276, -.07367, -.00605, 1.07602) * a, 0.0, 1.0), chr * clamp(f.a, 0.0, 1.0)), clayT); }   // (PINK: the characters keep their hue through it)
       vec3 c = toSRGB(max(f.rgb, 0.0));
       vec2 gb = vec2(0.0); if (gbc > 0.0) { gb = floor(gl_FragCoord.xy * tpx.y * gbc); c = gbcAt(gb).rgb; }   // (in the beach house: the screen as GBC rows of big square pixels, gbc of them top to bottom, each one colour)
       float l = dot(c, vec3(.299, .587, .114));
       c = max(mix(vec3(l), c, 1.06 + .07 * soft), 0.0);              // keep the colour vibrant (on big screens a little more: "maybe even with a little saturation")   // (never below nothing: a colour with none of one (Rink's yellow, no blue) went under it here, pow then made it NaN, and the ruin's grey (its dot of all three) spread that to the whole pixel: black bodies, black platforms, the land at war, any hour. The user, 2026-11-04: "it's literally black on different parts of their body")
-      c = mix(c, vec3(1.0, .975, .94), .07 * warm);  // pastel: a light tint toward warm white
+      c = mix(c, mix(vec3(1.0, .975, .94), vec3(1.0, .962, .955), chr * clamp(f.a, 0.0, 1.0)), .07 * warm);  // pastel: a light tint toward warm white   // (PINK: on the characters a rosier white, less blue taken)
       c = mix(c, c * tintC, tintAmt);                  // the hour's colour: golden, orange, blue, night
       if (nite > 0.0) { float ln = dot(c, vec3(.299, .587, .114)); vec3 g = mix(mix(vec3(.10, .09, .30), vec3(.36, .42, .74), smoothstep(0.0, .3, ln)), vec3(.86, .93, 1.0), smoothstep(.3, .85, ln)); g *= ln / max(dot(g, vec3(.299, .587, .114)), .001); vec3 n = g * mix(vec3(1.0), max(mix(vec3(ln), c, 1.25), 0.0) / max(ln, .001), .5); n *= ln / max(dot(n, vec3(.299, .587, .114)), .001); float lamp = smoothstep(.28, .6, ln) * smoothstep(.1, .28, c.r - c.b); c = mix(c, n, nite * (1.0 - .8 * lamp)); }   // NIGHT'S COLOUR, as bright as it was: each shade put on a moonlit ramp (deep indigo shadows, slate-blue middles, silver-blue lights) with half its own colour kept, so the characters still read; lamps and fire stay warm (the user, 2026-11-09: "I like the brightness but the color doesn't feel nighttime enough")
       c = pow(max(c, 0.0), vec3(.95));                 // slightly brighter midtones   // (max: pow of anything under nothing is NaN)
@@ -1358,7 +1375,7 @@ const gradeMat = new THREE.ShaderMaterial({
         if (e > .32) c = vec3(.06, .05, .1); }   // the black outline
       if (gbc <= 0.0 && paper > 0.5) { vec2 px = gl_FragCoord.xy / pstep, sd = vec2(floor(gtime) * 17.0, floor(gtime) * 31.0);   // the PAPER, over the finished picture in screen pixels: a fine grain boiling, the paper's mottle
         float g = hash(floor(px) + sd) - .5, mot = vnoise(px / 90.0) * .6 + vnoise(px / 23.0) * .4 - .5;   // (FINE, the one the user kept, 2026-10-29: "the papter fine setting which is one i wan tto keep for all versions")
-        c *= 1.0 + (g * .085 + mot * .06) * (1.0 - clayT); c = mix(c, c * vec3(1.0, .985, .955), .5);
+        c *= 1.0 + (g * .085 + mot * .06) * (1.0 - clayT); c = mix(c, c * mix(vec3(1.0, .985, .955), vec3(1.0, .978, .972), chr * clamp(f.a, 0.0, 1.0)), .5);
         if (soft > 0.0) { float g2 = hash(floor(gl_FragCoord.xy / softR) + sd + 7.0) - .5; c += g2 * .07 * soft * clayT * max(c, vec3(.65)); } }   // (BIG SCREENS, CLAY LOOK: a fine grain back, its specks the size of a phone pixel: "maybe sort of grainy like before")   // (as strong in the dark as in the light: it went with the brightness, and at night it all but went. The user, 2026-11-09: "when it gets darker does the grainy feel/filter go away? it looked a little less stylized when nighttime hit")   // (CLAY LOOK: no grain or mottle, its warmth kept: the user, 2026-11-09, "I dont think it needs the grain though")
       gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
     }`,
@@ -1380,15 +1397,40 @@ const PV_FS = gradeMat.fragmentShader.replace("uniform sampler2D tex, bgTex;", "
 function pvGradeMake() { const U = THREE.UniformsUtils.clone(gradeMat.uniforms); U.premul = { value: 1 }; U.bgTex.value = null; const m = new THREE.ShaderMaterial({ uniforms: U, vertexShader: gradeMat.vertexShader, fragmentShader: PV_FS, depthTest: false, depthWrite: false }), s = new THREE.Scene(); s.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m)); return { m, s, rt: null }; }
 function pvUniforms(P, tex, w, h, R, premul) { const U = P.m.uniforms, G = gradeMat.uniforms;   // (the game's colour for the hour, as it is now; not the underground's dark)
   U.tex.value = tex; U.tintC.value.copy(G.tintC.value); U.tintAmt.value = G.tintAmt.value; U.warm.value = G.warm.value; if (U.nite) U.nite.value = G.nite.value; U.ruin.value = G.ruin.value; U.bloom.value = G.bloom.value; U.dim.value = 0; U.bgOn.value = 0; U.gbc.value = 0; if (U.soft) U.soft.value = 0;
-  U.tpx.value.set(1 / w, 1 / h); U.pstep.value = R.getPixelRatio(); U.gtime.value = performance.now() / 1000 * 12; U.premul.value = premul ? 1 : 0; }
+  U.chr.value = PINK && !P.noChr ? 1 : 0; if (MENU_CLAY) { U.clayT.value = P.mc ? 1 : 0; U.clayX.value = CLAYL.exp / .6 * MC_EXP; }   /* (with ?nomenuclay, as before) */ U.tpx.value.set(1 / w, 1 / h); U.pstep.value = R.getPixelRatio(); U.gtime.value = performance.now() / 1000 * 12; U.premul.value = premul ? 1 : 0; }
 const _pvSz = new THREE.Vector2();
+// MENU CLAY (the default; ?nomenuclay: off; Starky, 2026-12-14: "Build it", for the menus' girls to look as they do in the game): the menu previews in the game's clay look, as the
+// characters are drawn in play (clayPre): the clay surface (dents, grain, the warm key light that wraps, the sky's fill), their own soft shadows from the
+// preview's light, the creases where their parts meet, and the filmic grade. Its own depth passes in the preview's renderer (its own GL, so none of the game's
+// targets can be read there). Not Camila's desk scene (noChr: a whole room). The default since his yes the same day; with ?nomenuclay, the menus as before
+const MENU_CLAY = !/[?&]nomenuclay(&|$)/.test(location.search),   /* (the default since Starky's yes, 2026-12-14: "Make it the default"; ?nomenuclay: the menus as they were, to compare) */ MC_AOR = .06, MC_EXP = .55,   /* (EXP: the preview's light is brighter and straighter on than the game's; at the game's exposure the clay came out pale, .55 matched Rose's coat in play) */ _mcBox = new THREE.Box3(), _mcC = new THREE.Vector3(), _mcS = new THREE.Vector3(), _mcL = new THREE.Vector3(), _mcCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 160);
+function mcPre(R, sc, cam, P, w, h) {               // (the preview's clay: its depth from the light and from the camera, and the shader told where they are) · false: not this one
+  if (!MENU_CLAY || !SHADE || P.noChr || !window.BerryShading || !BerryShading.setClay) return false;
+  let L = null; sc.traverse(o => { if (!L && o.isDirectionalLight && o.visible) L = o; }); if (!L) return false;
+  _mcBox.makeEmpty(); sc.traverseVisible(o => { if (o.isMesh && o.geometry) { if (!o.geometry.boundingBox) o.geometry.computeBoundingBox(); _mcBox.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld)); } }); if (_mcBox.isEmpty()) return false;
+  _mcBox.getCenter(_mcC); _mcBox.getSize(_mcS); const e = Math.max(_mcS.x, _mcS.y, _mcS.z) * .6 + .1;
+  _mcL.copy(L.position).sub(L.target.position).normalize(); _mcCam.left = _mcCam.bottom = -e; _mcCam.right = _mcCam.top = e; _mcCam.updateProjectionMatrix(); _mcCam.position.copy(_mcC).addScaledVector(_mcL, 80); _mcCam.lookAt(_mcC); _mcCam.updateMatrixWorld();
+  if (!P.mcSh) { P.mcSh = new THREE.WebGLRenderTarget(1024, 1024, { depthTexture: new THREE.DepthTexture(1024, 1024), minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }); P.mcAo = new THREE.WebGLRenderTarget(1, 1, { depthTexture: new THREE.DepthTexture(1, 1) }); }
+  const aw = Math.max(1, w >> 1), ah = Math.max(1, h >> 1); if (P.mcAo.width !== aw || P.mcAo.height !== ah) P.mcAo.setSize(aw, ah);
+  cam.updateMatrixWorld(); clayWalk(sc); const om = sc.overrideMaterial, bg = sc.background, cp = R.clippingPlanes; sc.overrideMaterial = clayDM; sc.background = null; R.clippingPlanes = [];
+  R.setRenderTarget(P.mcSh); R.clear(true, true, false); R.render(sc, _mcCam); R.setRenderTarget(P.mcAo); R.clear(true, true, false); R.render(sc, cam);
+  sc.overrideMaterial = om; sc.background = bg; R.clippingPlanes = cp; clayHid.forEach(o => { o.visible = true; }); clayHid.length = 0;
+  const U = SHADE.U; P.mcWas = [U.mkShT.value, U.mkShP.value, U.mkAoT.value, U.mkAoP.value];
+  U.mkShM.value.multiplyMatrices(_mcCam.projectionMatrix, _mcCam.matrixWorldInverse); U.mkShT.value = P.mcSh.depthTexture; U.mkShP.value = P.mcSh.texture; U.mkShR.value = CLAYL.soft / (2 * e); U.mkShB.value = CLAYL.bias / 159; U.mkShOn.value = 1;
+  U.mkAoT.value = P.mcAo.depthTexture; U.mkAoP.value = P.mcAo.texture; U.mkAoPx.value.set(1 / w, 1 / h); U.mkAoN.value = cam.near; U.mkAoF.value = cam.far; U.mkAoFoc.value = h / (2 * Math.tan(cam.fov * Math.PI / 360)); U.mkAoOn.value = 1; U.mkAoE.value = 0; P.mcR = U.mkAoR.value; U.mkAoR.value = MC_AOR;   // (the creases as wide on screen as in play: the preview's girl is about 2.5 times the size, and at the game's width they came out as smudges over the faces)
+  BerryShading.setClay(true); SHADE.H.mat.visible = false; return true;
+}
+function mcPost(on, P) { if (!on) return; const U = SHADE.U; BerryShading.setClay(clayOn); SHADE.H.mat.visible = !clayOn; U.mkShOn.value = 0; U.mkAoOn.value = 0; U.mkShPk.value = 0;
+  if (P.mcR != null) { U.mkAoR.value = P.mcR; P.mcR = null; } if (P.mcWas) { [U.mkShT.value, U.mkShP.value, U.mkAoT.value, U.mkAoP.value] = P.mcWas; P.mcWas = null; }   // (the game's own targets back: these were the preview renderer's)
+  clayOff.forEach(o => { o.visible = true; }); clayOff.length = 0; claySwap.forEach(([o, m]) => { o.material = m; }); claySwap.length = 0; }
 function pvRender(R, sc, cam, P) {                  // a preview's own renderer (its canvas see-through): the picture into its target, then through the filter onto the canvas
   R.getDrawingBufferSize(_pvSz); const w = Math.max(1, _pvSz.x), h = Math.max(1, _pvSz.y);
   if (!P.rt || P.rt.width !== w || P.rt.height !== h) { if (P.rt) P.rt.dispose(); P.rt = new THREE.WebGLRenderTarget(w, h, { samples: 4 }); P.rt.texture.colorSpace = THREE.SRGBColorSpace; }
-  R.setRenderTarget(P.rt); R.setClearColor(0x000000, 0); R.clear(); pvShade(true, w, h, R.getPixelRatio()); R.render(sc, cam); pvShade(false); R.setRenderTarget(null);
-  pvUniforms(P, P.rt.texture, w, h, R, true); R.setClearColor(0x000000, 0); R.clear(); R.render(P.s, gradeCam);
+  const mc = mcPre(R, sc, cam, P, w, h); P.mc = mc;   // (MENU CLAY: before the character settings go on, so they're the clay's)
+  R.setRenderTarget(P.rt); R.setClearColor(0x000000, 0); R.clear(); pvShade(true, w, h, R.getPixelRatio()); if (mc) SHADE.U.mkShPk.value = 0; R.render(sc, cam); if (mc) BerryShading.setClay(clayOn); pvShade(false); mcPost(mc, P); R.setRenderTarget(null);
+  pvUniforms(P, P.rt.texture, w, h, R, true); R.setClearColor(0x000000, 0); R.clear(); R.render(P.s, gradeCam); P.mc = false;
 }
-function pvFree(P) { if (!P) return; if (P.rt) P.rt.dispose(); P.m.dispose(); }
+function pvFree(P) { if (!P) return; if (P.rt) P.rt.dispose(); if (P.mcSh) { P.mcSh.dispose(); P.mcAo.dispose(); } P.m.dispose(); }
 let pvGround = 0;
 function pvShade(on, w, h, step) {                   // (round a preview's own picture, as render() does round the actors' pass: the applied look's character settings, not the level's — its
   if (on) { if (SHADE) { SHADE.pass(true); pvGround = SHADE.U.mkGround.value; SHADE.U.mkGround.value = 0; }   // colour, its steps; they were drawn with the level's, washed out: the user, 2026-11-02 "the models shown in the menu still look flat compared to
@@ -1427,6 +1469,14 @@ const actors = new THREE.Scene();
 actors.fog = scene.fog;
 const sun2 = sun.clone(); actors.add(sun2, sun2.target);
 const hemi2 = new THREE.HemisphereLight("#f3f1d6", "#3f6544", 1.25); actors.add(hemi2);
+// PINK: the characters' lights (sun2, hemi2; never the scenery's sun and hemi) off yellow-green, whoever set them (the hour's look, lookLerp, dawnLook, the editor's
+// lookEd, the dark rooms, the houses inside): changed just for each drawing of the actors and put back after, so nothing that reads or blends them sees a difference
+const PINK_L = { s: new THREE.Color(), h: new THREE.Color(), g: new THREE.Color(), o: {} };
+function pinkSky(c) { const o = PINK_L.o; c.getRGB(o, THREE.SRGBColorSpace); let { r, g, b } = o; if (!(g > b)) return false; const d = g - b; b += .55 * d; g -= .12 * d; g = Math.min(g, r * .985); c.setRGB(r, g, b, THREE.SRGBColorSpace); return true; }   // (a light whose green is above its blue: its blue brought up toward its green, its green a touch under its red. The blue hour and night, blue already above green: as they are. Midday on the beach: #fff4dc to #fff1e9)
+function pinkGround(c) { const o = PINK_L.o; c.getRGB(o, THREE.SRGBColorSpace); const l = .299 * o.r + .587 * o.g + .114 * o.b; c.setRGB(Math.min(1, l * 1.12), l * .95, l, THREE.SRGBColorSpace); }   // (the ground's bounce, green or teal: a rose-grey as bright. The beach's #2f6e70 to #66575b)
+if (PINK) { const rr = renderer.render.bind(renderer); renderer.render = function (sc, cam) { if (sc !== actors) return rr(sc, cam);
+  PINK_L.s.copy(sun2.color); PINK_L.h.copy(hemi2.color); PINK_L.g.copy(hemi2.groundColor); pinkSky(sun2.color); if (pinkSky(hemi2.color)) pinkGround(hemi2.groundColor);   // (the ground only by day: when the sky light is yellow-green too)
+  try { return rr(sc, cam); } finally { sun2.color.copy(PINK_L.s); hemi2.color.copy(PINK_L.h); hemi2.groundColor.copy(PINK_L.g); } }; }
 renderer.autoClear = false;
 
 // ───────────────────────────── cel shading + outlines ─────────────────────────────
@@ -1721,7 +1771,7 @@ function feelSparks(px, py, n, dir) {                 // a burst at the hit, flu
 }
 function onHitConfirmed(attacker, e, A, hp, dir) {   // the moment a blow lands (A: { kind, boss, fin, w }): every effect on this same frame
   const w = A.w, boss = A.boss, kind = A.kind; let s;
-  if ((s = fxS(FEEL.hitstop))) { const H = FEEL.hitstop; hitstop = Math.max(hitstop, Math.min(H.maxFrames, (H.baseFrames * (1 + H.weightK * (w - 1)) + (boss ? H.bossFrames : 0)) * s) / 60); }
+  if ((s = fxS(FEEL.hitstop))) { const H = FEEL.hitstop; hitstop = Math.max(hitstop, Math.min(H.maxFrames, (H.baseFrames * (1 + H.weightK * (w - 1)) + (boss ? H.bossFrames : 0)) * s * (moveBlow(kind) ? MOVE.styleNow().stop : 1)) / 60); }
   e.jolt = (.05 + .045 * w) * Math.min(1.6, fxS(FEEL.hitstop)); e.joltAt = time;   // (it shudders while the picture's held)
   if ((s = fxS(FEEL.screenShake)) && accShake) feelShake((FEEL.screenShake.baseAmplitude * (1 + FEEL.screenShake.weightK * (w - 1)) + (boss ? 2 : 0)) * s, dir);
   if ((s = fxS(FEEL.hitFlash)) && accFlash) { e.flashHard = time + FEEL.hitFlash.frames * (.75 + .25 * w) / 60; e.flashK = Math.min(1, s); }   // (game time: it holds through the freeze, then its frames)
@@ -2272,6 +2322,7 @@ function heroModelSync(p, r, dt = 0) {               // each frame, after her ow
     W.set(B["hand" + sd], (M.sw && pr && pr.kind === "sword" && pr.inner && i === propI ? hmBodyQ(pr.inner, r.body).multiply(M.sw.HQ).multiply(M.hang["hand" + sd].clone().invert()).multiply(HM_Q.setFromAxisAngle(HM_UP, -M.tw[i])) : pr && pr.fist && i === propI ? hmBodyQ(pr.fist, r.body) : r.hands[i].quaternion.clone()).multiply(HM_Q.setFromAxisAngle(HM_UP, M.tw[i])).multiply(M.hang["hand" + sd])); }   // (the gauntlet hand: its fist's turn and bend. tw: her hands hang palm forward, the model's palm in)
     hmLeg(r, W, i, sd, H, hipsQ, !!p.onGround);
   });
+  if (MOVE && mode === "play" && !hideout && !opening && !p.bus && !(rideS && rideS.road)) MOVE.pose(p, r, { M, W, H, dt, S: KIT.STRIKES[p.atkKind], big: big ? propI : -1, floorAt: p.plat ? null : x => { const y = groundAt(x / S); return y === null || Math.abs(y - p.y) > 26 ? 0 : (p.y - y) * S / (r.root.scale.x || 1); }, drop: p.onGround ? 0 : ((groundAt(p.x) ?? 9e3) - p.y) * S });   // (the MOVE LAB's layer over the pose: you and whoever's out with you, in play)
   const open = !!(pr && pr.open && (p.palm || 0) > .5), out = new Map();   // (her gauntlet fist: shut, but for the open palm)
   M.list.forEach(b => {                              // (parents first: each bone's own turn is its parent's undone, then the one wanted)
     const R0 = M.rest.get(b), parQ = b === M.top ? M.topQ : out.get(b.parent); let q = W.get(b);
@@ -2281,7 +2332,8 @@ function heroModelSync(p, r, dt = 0) {               // each frame, after her ow
   });
   ["L", "R"].forEach((sd, i) => B["upperarm" + sd].scale.setScalar(big && !gq && i === propI ? 1e-3 : 1)); if (M.gi) B["hand" + (propI ? "R" : "L")].scale.setScalar(gq ? G.hmHs : 1);   // (the big hand as big as the size between models: the burst's swell and settle)   // (folded to nothing at the shoulder while the grown arm is out on her gauntlet side)
   B.hips.position.copy(H).applyMatrix4(M.hipsInv);    // (its parent, the root bone, never moves)
-  hmSquash(M, WZ);                                   // (WEIGHT: the whole figure squashed or stretched about her feet)
+  hmSquash(M, WZ && p.mv ? { sx: 1 + (WZ.sx - 1) * .25, sy: 1 + (WZ.sy - 1) * .25, sz: 1 + (WZ.sz - 1) * .25 } : WZ);   // (MOVE: her joints take the weight, only a little of the squash kept)
+                                                     // (WEIGHT: the whole figure squashed or stretched about her feet)
   hmSpring(M, r, dt);
   hmLife(p, r, dt);
   hmSwordSync(p, r, M, dt);
@@ -11312,7 +11364,7 @@ function spotDraw(dt) {                              // her room through the men
   const box = $("spotCam"), src = roster.find(q => q.id === "camila"), S = spot; if (!box || !src) return;
   if (!spotPv) { const R2 = new THREE.WebGLRenderer({ antialias: true, alpha: true }); R2.outputColorSpace = renderer.outputColorSpace; R2.setClearColor(0x000000, 0);
     const sc = new THREE.Scene(); sc.add(new THREE.HemisphereLight("#c9c4e6", "#3a2a30", .85)); const d1 = new THREE.DirectionalLight("#bcd0ff", .45); d1.position.set(-.5, 3, 4); sc.add(d1); const d2 = new THREE.DirectionalLight("#ffe6c8", .7); d2.position.set(-1.5, 2.5, 2.5); sc.add(d2);   // (the night in at the window, the lamp's warm light)
-    spotPv = { R2, sc, cam: new THREE.PerspectiveCamera(DESK.fov, 16 / 9, .02, 40), E: null, pg: pvGradeMake(), room: deskRoom(sc) }; box.appendChild(R2.domElement); }
+    spotPv = { R2, sc, cam: new THREE.PerspectiveCamera(DESK.fov, 16 / 9, .02, 40), E: null, pg: Object.assign(pvGradeMake(), { noChr: true }), room: deskRoom(sc) }; box.appendChild(R2.domElement); }
   const V = spotPv; if (!!V.clay !== !!clayWorld) deskClay(V); let E = V.E;
   if (!E || E.spec !== src.spec) { if (E) { V.sc.remove(E.r.root); undressGear(E.r); KIT.dispose(E.r); } const r = buildChar(src.spec); V.sc.add(r.root); if (r.shadow && r.shadow.parent) r.shadow.parent.remove(r.shadow);
     const pen = deskPencil(); let grip = null; if (r.hands && r.hands[1]) { r.hands[1].add(pen); grip = deskGrip(r.hands[1], pen); } const st = makeState(0, r); st.onGround = true; E = V.E = { r, st, spec: src.spec, fresh: true, t: 0, pen, grip }; }
@@ -13262,7 +13314,7 @@ function updatePlayer(dt) {
     if ((H.up && (p.vy >= -UPHOP_HIT_VY || H.t >= U.go + .5)) || p.hurtT > 0 || p.dead || (!H.up && !p.onGround)) { const k = H.kind, vy = p.vy, q = H.queued; p.upHop = null;
       if (!(p.hurtT > 0) && !p.dead && p.chain) { startStrike(p, k, 1); if (H.up) p.vy = vy; p.queued = !!q; } } }   // (near the top of the jump: the blow, which doesn't push you up again)
   if (p.atkT >= 0 && p.atkKind) {          // keyed moves: the humans' strikes and Tocsin's card moves
-    const S = cat ? KIT.CAT_MOVES[p.atkKind] : KIT.STRIKES[p.atkKind], pa = p.atkT; p.atkT += dt * (p === player && p.combo && !p.combo.tackle ? CHG_SPD : 1);   // (her charged hits a touch quicker, CHG_SPD)
+    const S = cat ? KIT.CAT_MOVES[p.atkKind] : KIT.STRIKES[p.atkKind], pa = p.atkT; p.atkT += dt * (p === player && p.combo && !p.combo.tackle ? CHG_SPD : 1) * (MOVE && p === player && S && rig.hm ? MOVE.rate(p, S) : 1);   // (her charged hits a touch quicker, CHG_SPD)
     if (S.sfx2 && pa < S.sfx2[0] && p.atkT >= S.sfx2[0] && !SWING_SILENT.has(S.sfx2[1])) SFX[S.sfx2[1]]();   // (its second sound too: the clicks the user still heard, 2026-10-24 "clicking/ switch hitting sound ... almost like you're playing with toys")
     if (S.stepIn && pa < S.stepIn[0] && p.atkT >= S.stepIn[0] && p.onGround) { p.vx = p.face * S.stepIn[1]; dust(p.x, p.y, 3, -p.face); }   // (a step in partway through: the jab loads up first)
     if (S.whoosh != null && pa < S.whoosh && p.atkT >= S.whoosh && p === player && fxS(FEEL.crunch)) SFX.w8whoosh(S.w8 && S.w8.heavy);
@@ -23436,6 +23488,7 @@ let WAVE_FOES = null;
 const BEACH_HOUR = [0, 0, 0, 0, 0, 0, 0, 0];
 const CARIB_SEA = { deep: "#0b7896", mid: "#13adc0", light: "#7fe6d4", foam: "#ffffff", line: "#0a5570" };
 const BEACH_WARM = [{ sun: ["#ffe4be", 2.3, 14], hemi: ["#f5e2c6", "#3a6a66", 1.08] }, { sun: ["#ffdfb6", 2.25, 12], hemi: ["#f2dcbc", "#36665f", 1.04] }];   // (the beach's morning and midday: the waves' near-white sun at 2.6 and its white sky light warmed and eased; the user, 2026-11-09: "things look too pale on the beach senomehow. the characters skin needs little more warmth and pinkness and the sand should not look so white. Also can the water in backgrounds looks. little more claylike?")
+const _pkHSL = {}, pinkSand = c => { if (!PINK) return c; const q = new THREE.Color(c); q.getHSL(_pkHSL, THREE.SRGBColorSpace); if (_pkHSL.h > .085 && _pkHSL.h < .15 && _pkHSL.s > .25 && _pkHSL.l > .55) q.setHSL(_pkHSL.h - .022, Math.min(1, _pkHSL.s * 1.12), _pkHSL.l * .99, THREE.SRGBColorSpace); return "#" + q.getHexString(); };   // PINK: the beach's sand a little warmer, golden not pink (Starky, 2026-12-14: "the sand did need some warmth but this is a little too pink for it"): about 8 degrees toward orange, a touch richer (#ebcf98 to #f0c390, about #f3d198 on screen; on screen #f2d89d to #f3d198). Its own colour only: the bluff, the driftwood and the wet sand's own as they were (the wet sand follows the sand, as ever)
 const BEACH_SCREENS = WAVE_SCREENS.map((w, k) => ({ ...w, ...(BEACH_WARM[k] || {}), waveK: k, name: k ? w.name : "MORNING", bugs: [0, 0], shore: [.85, .8], sea: CARIB_SEA, sand: "#ebcf98", plats: [], plats2: [] }));   // (sand #ebcf98, was #f4e4b4: golden, not white)
 const BEACH_STAGES = [   // the beach tutorial since 2026-11-03 (the user's drawings, IMG_1198/1199): row C the beach itself, row B up on the bluff over it. plats: [x, y, w, kind] · kind: "drift" (driftwood on two rocks), "rock", "boat" (a fishing boat up on blocks), "plank" (a boardwalk), "tee" (a plank on one post)
   { h: 0, foe: 0, cell: "C1", elev: 0, tut: true, name: "HOME BEACH", home: true, prev: 15, tutLeft: true, next: 1, mine: { x: 224, to: 9, tx: 270 }, plats: [[760, 390, 170, "drift"], [1180, 320, 200, "rock"], [1560, 372, 190, "boat"], [1960, 310, 200, "rock"], [2300, 380, 160, "drift"]] },   // (the house, as the opening had it)
@@ -23619,7 +23672,7 @@ function buildHut(k = 0, s) {                        // the kids' house on the b
 function buildBeach(k = 0, seed = k) {
   const before = new Set(scene.children); let rng = rngF(401 + seed * 37);
   const R = (a, b) => a + rng() * (b - a), keep = new Set(), ST = STAGES[seed] || {}, M = tropMats(), Q = BEACH_SCREENS[k], W = WP || wPlace(-1), inSlot = slotRun(() => rng, v => { rng = v; });   // (W: the world's slots: the palms, bushes and rocks along the beach, the same where two screens meet)
-  const mSand = toon(Q.sand), mWet = toon("#dcc58e"), mFoam = new THREE.MeshBasicMaterial({ color: "#ffffff" }), mRock = toon("#646770"), mRockL = toon("#8d929b"), mDrift = toon("#cbb79c"), mDriftD = toon("#a08c74");
+  const mSand = toon(pinkSand(Q.sand)), mWet = toon("#dcc58e"), mFoam = new THREE.MeshBasicMaterial({ color: "#ffffff" }), mRock = toon("#646770"), mRockL = toon("#8d929b"), mDrift = toon("#cbb79c"), mDriftD = toon("#a08c74");
   const hi = !!ST.tut && (ST.elev || 0) > 0, lowY = Y(GROUND + ROW_H), sb = hi ? lowY : 0, zb = hi ? -12 : -9;   // (hi: a room up on the bluff, row B: the beach itself a row down, lowY; sb the sand's level by the sea, zb where the slope down to it starts)
   const tbG = x => !!ST.tbridge && (ST.gaps || []).some(([a, b]) => x > a && x < b), WY = Y(WATER), gAt = x => Y((tbG(x / S) ? null : groundAt(x / S)) ?? (hi ? GROUND + ROW_H : GROUND)), bush = ["#4f8a3a", "#3f7a33", "#6a9a3a"].map(c => toon(c));
   const seaM = shaderMat(SEA_VS, SEA_FS, { uT: { value: 0 }, ...seaCols() });
@@ -23817,7 +23870,7 @@ function buildBeach(k = 0, seed = k) {
       if (e >= 1) { kk.down = true; SFX.thud(); shake = Math.max(shake, 7); for (let i = 0; i < 7; i++) dust(kk.x + kk.dir * i * 60, GROUND, 4, kk.dir); } } });
   }
   function relight(L) { const sc = L.sea || CARIB_SEA; seaM.uniforms.cDeep.value.set(sc.deep); seaM.uniforms.cMid.value.set(sc.mid); seaM.uniforms.cLight.value.set(sc.light); seaM.uniforms.cFoam.value.set(sc.foam); seaM.uniforms.cLine.value.set(sc.line);
-    mSand.color.set(L.sand || Q.sand); mWet.color.copy(mSand.color).multiplyScalar(.86); }
+    mSand.color.set(pinkSand(L.sand || Q.sand)); mWet.color.copy(mSand.color).multiplyScalar(.86); }
   return { k, shafts: [], motes, seeds, sky, objs: scene.children.filter(o => !before.has(o)), tick, relight, knock, twr: TWR };
 }
 const ROOM_SPECIAL = new Set(["statue", "boss", "bossX", "toWorld", "end", "bep", "gift", "castle", "peace", "outside", "peak", "shrine", "home", "duo", "edge", "next", "nextHi",
@@ -25680,7 +25733,9 @@ authorWaves();                                       // (Cuss' Waves too: the us
 authorCrux();                                        // (and Crux's city, from the street up to the rooftops: the user, 2026-10-26)
 placeDive();                                         // (the deep's hidden way in, in Cuss' sea caves)
 stitchEdges();                                       // (every stitched world's screens side by side: their floors meeting at one height)
-levelEditsApply();                                   // (the level editor's rooms last, over every room as it was made: the hand-made ones too)
+if (BT) { const st = WORLDS[9].stages[5]; lvPut(9, 5, { plats: [[420, 372, 230, "plank"], [150, 268, 200, "plank"]], ground: [[0, 0], [1620, 0], [1900, -84], [2160, -84], [2420, 0], [2560, 0]], gaps: null, steps: null, items: null, set: null, roster: [] });   // (?beachtest's one room, C8's stretch of sand: flat, two planks to jump, a dune to run over; no way out)
+  delete st.prev; delete st.next; Object.assign(st, { name: "MOVEMENT TEST", noLeft: true, noRight: true }); }
+else levelEditsApply();                              // (the level editor's rooms last, over every room as it was made: the hand-made ones too)
 // ── each world's main boss at one way out, a crony of theirs at each of the others (the user, 2026-10-30: "we will have only one exit that has the main boss. in
 // cuss' cliffs it'; be in a8, and in berry forest it'll be in D8. The other exits should have a mini boss that is designed to look like a direct crony of the main
 // boss, kind of how losst is like glos ... designate one exit for the main boss for each of the other worlds. design 1 or 2 minibosses depending on how many exits the
@@ -30317,7 +30372,7 @@ function hitBaddy(b, dir, kind) {                   // (ATK power is the weapon'
   if (arm) { }                                     // (armored: no knock back, no pop up)
   else if (up && !player.onGround && kind !== "stomp" && b.T.move !== "float" && (airLast || PS.dive || PS.slamLand)) { b.vx = dir * 120 / Math.sqrt(b.wt); b.vy = 640 / Math.sqrt(b.wt); b.juggleT = 0; b.carryVx = null; }   // (an air combo's last blow: down they go, hard. The user, 2026-10-26: "the air ones in particular feel very floaty")
   else if (up && !player.onGround && kind !== "stomp" && b.T.move !== "float") { const fwd = player.chain && player.chain.kind === "air2", pvx = fwd ? player.face * 160 : player.vx * .2; b.carryVx = pvx; b.vx = pvx + clamp((player.x + dir * 52 - b.x) * 4, -170, 170); b.vy = Math.min(-60, Math.max(player.vy, -40) - 30) / Math.sqrt(b.wt); b.juggleT = .5; }   // (the hero's about to be held there by the blow, rising or not: so is it, not shot up past her on her jump; and kept a fist's length in front of her, not knocked out of reach of the next: 2026-10-26)   // juggled: up there already, hit from the air: carried on the blows at your height, falling with you, not floating off (was 260 up, hung .85 s)   // juggled: up there already, hit from the air: it pops up and on forward, hanging a while
-  else { const tk = camTackle(kind), kq = feelKnock(kind, fin); b.vx = dir * KB[0] * 1.2 * knockK * tk * kq * wKB() / b.wt; if (kind !== "stomp") b.vy = KB[1] * (tk > 1 ? 1.2 : 1) * Math.sqrt(kq) / Math.sqrt(b.wt);
+  else { const tk = camTackle(kind), kq = feelKnock(kind, fin) * (moveBlow(kind) ? MOVE.styleNow().knock : 1); b.vx = dir * KB[0] * 1.2 * knockK * tk * kq * wKB() / b.wt; if (kind !== "stomp") b.vy = KB[1] * (tk > 1 ? 1.2 : 1) * Math.sqrt(kq) / Math.sqrt(b.wt);
     if ((kind === "upper" || kind === "launch") && knockK >= 1) { b.vy = -LAUNCH_VY / Math.sqrt(b.wt); b.vx = dir * 45 / Math.sqrt(b.wt); b.juggleT = LAUNCH_HANG; b.carryVx = null; }
       if ((kind === "upper" || kind === "launch") && knockK >= 1 && player && player.atkT >= 0 && player.chain && player.chain.kind === "up" && Math.abs(b.x - player.x) < 260) teamLaunch(b);   // (your launcher's: the team on past it, or up with you)   // (straight up, a touch on: there over you to jump after, not knocked off out of reach: 2026-10-26)   // (launched: up about a jump's height, floating a moment at the top for the follow-up)
     if (knockK < 1 && kind !== "stomp") b.vy = Math.max(b.vy, -220 / Math.sqrt(b.wt)); }   // (a forward combo's blow before its last: a little pop, not up out of reach of the next)
@@ -30354,6 +30409,7 @@ function roamLean(b, dt) {                            // (how far the blow has i
 }
 function popBaddy(b) {                           // beaten: won back into a weapon (captureBaddy); the player's ATK power goes up one
   dropHeld(b);
+  if (BT) { b.gone = true; captureBaddy(b, { st: player, r: rig }); return; }   // (?beachtest: back in a moment, no coins, no growing)
   if (!b.npc && b.type !== "friend" && !hideout) { dropLoot(b.x, b.y - (b.h || 60) * .6, b.T.size === "B" || b.T.size === "G" ? 2 : 1); dropFrom(b); }   // (its coins: one, a big one two · and what it carries, perhaps)
   if (b.spot && sadSpots.has(b.spot)) sadFate[sadHome.get(b.spot)] = "killed";   // (the sad one: no beps from that hideout this time)
   if (b.r.segs) { b.r.segRoot.visible = false; b.r.segs.forEach(g => puffs(g.position.x / S, GROUND - g.position.y / S, 1, 10, 120)); }
@@ -31505,7 +31561,8 @@ function update(dt) {
   if (STAGES[stage].gift && story && !story.armed && !gift && exitOpen && !transit && player.x > WORLD - 330) startGift();   // (the beach's third room: the bep's there as you head for the way out)
   updatePal(dt); teamChargeTick(dt); partnerTick(dt); rollTeamTick(dt); updateWild(dt); updateStrays(dt); updateBaddies(dt); blockWall(); quickTick(dt); updateFriends(dt); updateArena(dt); markSeen(); patrolLockTick(); updateBepEvent(dt); updateGifts(dt); updateCrates(dt); updateCrumbles(dt); updateRockfall(dt); updateSecret(dt); updateLoot(dt); updatePatrol(dt); if (duo) updateDuo(dt); else if (bossIn) { updateEnemy(dt); foeOffGaps(); } combat(); updateHazards(dt);
   if (trap) updateTrap(dt); if (stronghold) updateStronghold(dt);
-  if (!bossIn && !exitOpen && !player.dead && !(arena && arena.phase !== "fight") && !tutExitHold() && baddies.every(b => b.gone || b.flee || b.sad || b.T.move === "breach") && (bossCue += dt) > (bossHere(stage) ? .9 : .25)) stronghold ? shClear() : bossHere(stage) ? bossArrive() : openExit();   // a patch ends when it's clear (the beach's third room: the bep)
+  if (BT) beachTestTick(dt);
+  if (!BT && !bossIn && !exitOpen && !player.dead && !(arena && arena.phase !== "fight") && !tutExitHold() && baddies.every(b => b.gone || b.flee || b.sad || b.T.move === "breach") && (bossCue += dt) > (bossHere(stage) ? .9 : .25)) stronghold ? shClear() : bossHere(stage) ? bossArrive() : openExit();   // a patch ends when it's clear (the beach's third room: the bep)
   if (!enemy.dead && !enemy.gone && !player.dead) trialTime += dt;
   if (!duo && enemy.gone && enemy.deathT > 1.1 && !modalOpen && !exitOpen && !transit) {
     beaten++; if (STAGES[stage].mini && !arena) { markGot("boss:" + STAGES[stage].mini); if (level.door) level.door.want = 1; SFX.gate && SFX.gate(); toast("THE GREAT DOOR SWINGS OPEN", 2600); if (story) writeSave(); }   // (Lossst: beaten for good, Glos's door open)
@@ -31587,6 +31644,7 @@ function render(dt) {
   if (SHADE) { SHADE.pass(false); if (gradeMat.uniforms.gbc.value) SHADE.U.mkTexOn.value = 0; } if (riseX) risePre();   // (an applied look: the level's settings, then the characters'; in the beach house, no painted coat: its brush marks broke up into specks)
   if (pan) panScene(); else if (peek) panScene(peek); else if (level.subs) bigScene(); else if (nbOn() && !bepSel) viewScene(nbCells(), false); else renderer.render(scene, camera);   // (viewScene: the rooms over and under this one too, the world as one piece)
   actors.fog = actorFog();
+  const pinkMk = PINK && !gradeMat.uniforms.gbc.value; if (pinkMk) gbcMark();   // (PINK: the frame's alpha cleared after the scenery, so the characters drawn next mark where they are; before the hatch's hero too)
   const hm = hatchHero();                            // (down a rope ladder through a floor: the hero drawn against the scenery, so the floor in front of the hatch hides what's gone down through it)
   renderer.clearDepth();
   if (SHADE) { SHADE.pass(true); SHADE.U.mkGround.value = player ? Y(groundAt(player.x) ?? GROUND) : 0; if (gradeMat.uniforms.gbc.value) SHADE.U.mkTexOn.value = 0; }
@@ -31594,12 +31652,14 @@ function render(dt) {
   renderer.render(actors, camera);
   if (SHADE) SHADE.pass(false);
   if (hm) hm.forEach(([o, m]) => { o.layers.mask = m; });
+  const fgGl = pinkMk ? renderer.getContext() : null; if (fgGl) fgGl.colorMask(true, true, true, false);   // (PINK: the foreground in front of them leaves their mark alone, so it isn't taken for one of them)
   if (pan) panFg(); else if (peek) panFg(peek); else if (level.subs && !bepSel) { fgSeeThru(dt); bigFg(); } else if (nbOn() && !bepSel && nbFgAny()) { fgSeeThru(dt); viewScene(nbCells(true), true); } else if (level.fg && level.fg.length && !bepSel) { fgSeeThru(dt); const bg = scene.background; scene.background = null; camera.layers.set(1); renderer.render(scene, camera); camera.layers.set(0); scene.background = bg; }   // (the foreground: in front of everyone, the user 2026-10-24)
+  if (fgGl) fgGl.colorMask(true, true, true, true);
   if (gbcCam) { camera.position.copy(gbcCam); camera.updateMatrixWorld(); }
   clayPost();
   renderer.setRenderTarget(null);
   { const U = gradeMat.uniforms; U.tpx.value.set(1 / frameRT.width, 1 / frameRT.height); U.pstep.value = renderer.getPixelRatio(); U.gtime.value = performance.now() / 1000 * 12; U.paper.value = lvEd && lvEd.frozen ? 0 : 1; U.soft.value = THREE.MathUtils.smoothstep(Math.min(innerHeight, innerWidth / 1.6), 440, 760); U.softR.value = Math.max(1, frameRT.height / 720); }   // (the grain boils 12 times a second on the clock, paused or not: on the game's time it froze in the menus and slow moments and all but went)
-  renderer.render(gradeScene, gradeCam); gradeMat.uniforms.bgSoft.value = 0;   // (the softness for this frame only: the other pictures through the colour pass have no depth of their own)
+  gradeMat.uniforms.chr.value = pinkMk || (PINK && bepSel) ? 1 : 0; renderer.render(gradeScene, gradeCam); gradeMat.uniforms.bgSoft.value = 0; gradeMat.uniforms.chr.value = 0;   // (PINK: the mark read only for the frame it was made for)   // (the softness for this frame only: the other pictures through the colour pass have no depth of their own)
 }
 
 let last = performance.now();
@@ -31833,7 +31893,7 @@ function frame(now) {                              // (the next frame is asked f
     else if (panFade > 0 && !window.__pause) { panFadeTick(dt); render(0); }   // (and while its last picture fades off the new one)
     else if (window.__pause || (lvEd && lvEd.frozen) || paused || itemsUp || npcUp || teamAsk || budAskUp || menuUp === "bgears" || proFrozen() || !!tutHold || (!!rideS && !rideS.play && rideS.ph !== "lift")) { render(0); if (paused) wearBreathe(dt); }   // paused (or the test hook, or the items, or a talk): freeze the simulation
     else if (hitstop > 0) { hitstop -= dt; render(0); }
-    else { const k = slowMo > 0 ? slowK : 1, ds = dt * k; slowMo = Math.max(0, slowMo - dt); feelTick(ds);   // (the last kill's slow motion, or COMBAT FEEL's finisher)
+    else { const k = (slowMo > 0 ? slowK : 1) * (BT ? BT.slow : 1), ds = dt * k; slowMo = Math.max(0, slowMo - dt); feelTick(ds);   // (the last kill's slow motion, or COMBAT FEEL's finisher)
       const n = Math.max(1, Math.ceil(ds / STEP - 1e-6)), t0 = performance.now(); for (let i = 0; i < n; i++) update(ds / n); const t1 = performance.now(); render(ds);
       PERF.u += t1 - t0; PERF.r += performance.now() - t1; PERF.n++; PERF.dt += dt; fpsNote(performance.now(), t1 - t0, performance.now() - t1); }
   } catch (e) { frameErrs++; if (frameErrs <= 3) console.error("frame error (the game keeps going)", e); }
@@ -31890,7 +31950,56 @@ async function warmUp() {                           // (the user, 2026-10-16: lo
 titleUp = true;
 function dismissTitle() { if (!titleUp || warming) return; titleUp = false; startMusic(); $("title").classList.add("hidden"); setTimeout(() => { SFX.confirm(); reportSound(); }, 500); showMainMenu(); }
 $("title").addEventListener("pointerdown", dismissTitle);
-warmUp().catch(() => {}).finally(() => { warming = false; $("title").classList.remove("hidden"); document.getElementById("loading").remove(); });
+function beachTestSpawn(i) { const [type, col, x] = BT.set[i], b = makeSpawn(type, col, x); b.btI = i; b.dir = player && player.x < x ? -1 : 1; baddies.push(b); return b; }
+function beachTestTick(dt) {                          // (nobody's out for good: a berry beaten is back in BT.respawn seconds, away from you; your hearts fill themselves)
+  const p = player; if (!p || p.dead) return;
+  if (p.hp < maxHp() && !(p.hurtT > 0)) { p.hp = maxHp(); updateHearts(false); }
+  if (!BT.foes) return;
+  BT.set.forEach((q, i) => { if (baddies.some(b => b.btI === i && !b.gone && !b.dead)) { BT.wait[i] = BT.respawn; return; }
+    if ((BT.wait[i] -= dt) > 0 || baddies.some(b => b.btI === i && b.cap)) return;
+    baddies.filter(b => b.btI === i).forEach(disposeBaddy); baddies = baddies.filter(b => b.btI !== i); const b = beachTestSpawn(i);
+    if (Math.abs(b.x - p.x) < 260) b.x = clamp(p.x + (p.x > WORLD / 2 ? -1 : 1) * 460, 120, WORLD - 120); b.y = groundAt(b.x) ?? GROUND; puffs(b.x, b.y - b.h * .5, 5, b.hw, 120); BT.wait[i] = BT.respawn; });
+}
+function beachTestGo(hero) {                          // (into the room as this one, everything as it starts)
+  const keep = player && mode === "play" ? player.x : 900; levelGo(9, "room", 5, hero); BT.mv.reset(player); player.x = clamp(keep, 80, WORLD - 80); player.y = groundAt(player.x) ?? GROUND;
+  BT.wait = BT.set.map(() => 0); clearBaddies(); bossIn = false; exitOpen = false; if (BT.foes) BT.set.forEach((q, i) => beachTestSpawn(i)); BT.ui && BT.ui();
+}
+function beachTestBoot() {
+  BT.set = [["leafy", "red", 1350], ["stumpy", "bark", 1720], ["mossback", "olive", 2250]]; BT.wait = [0, 0, 0];   // (a light one, a middling one, a heavy one)
+  BT.mv = MOVE || window.BerryMove.setup(THREE, { hinge: hmHinge }); window.__BT = BT; Object.assign(BT, { hero: beachTestGo, clear: () => { BT.foes = false; clearBaddies(); bossIn = false; } });
+  titleUp = false; $("title").classList.add("hidden");
+  const D = document.createElement("div"); D.id = "btPanel";
+  D.innerHTML = `<style>
+#btPanel { position: fixed; top: max(8px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 60; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; max-width: min(860px, calc(100vw - 190px)); font: 700 12px/1 system-ui, sans-serif; user-select: none; -webkit-user-select: none; }
+#btPanel .g { display: flex; background: rgba(18, 22, 48, .82); border-radius: 9px; padding: 3px; gap: 2px; align-items: center; }
+#btPanel .g > span { color: #ffe27a; padding: 0 6px 0 7px; font-size: 10px; letter-spacing: .06em; }
+#btPanel button { all: unset; box-sizing: border-box; color: #fff7e0; padding: 9px 10px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
+#btPanel button:focus-visible { outline: 2px solid #fff7e0; } #btPanel button[aria-pressed=true] { background: #ffd203; color: #1a1f45; }
+#btPanel.shut .g:not(.keep) { display: none; }
+#btKeys { position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 60; padding: 8px 12px; border-radius: 9px; background: rgba(18, 22, 48, .72); color: #fff7e0; font: 600 12px/1.2 system-ui, sans-serif; white-space: nowrap; pointer-events: none; } html.touchUI #btKeys { display: none; } @media (max-width: 760px), (pointer: coarse) { #btKeys { display: none; } }
+#mini { display: none !important; }
+@media (max-width: 900px), (max-height: 480px) { #btPanel { font-size: 11px; gap: 4px; } #btPanel button { padding: 8px 8px; } #btPanel .g > span { display: none; } }
+<\/style><div class="g keep" data-g="hero"><button data-v="rose">ROSE</button><button data-v="camila">CAMILA</button></div>
+<div class="g keep" data-g="move"><span>MOVEMENT</span><button data-v="1">NEW</button><button data-v="0">OLD</button></div>
+<div class="g" data-g="style"><span>COMBAT</span>${Object.entries(BT.mv.STYLES).map(([k, q]) => `<button data-v="${k}">${q.name}</button>`).join("")}</div>
+<div class="g" data-g="slow"><span>SPEED</span><button data-v="1">FULL</button><button data-v="0.4">SLOW</button><button data-v="0.15">SLOWEST</button></div>
+<div class="g" data-g="foes"><span>BERRIES</span><button data-v="1">ON</button><button data-v="0">OFF</button></div>
+<div class="g keep"><button data-a="more" aria-label="Show or hide the other settings">MORE</button></div>`;
+  { const k = document.createElement("div"); k.id = "btKeys"; k.textContent = "← → run  ·  Z jump (twice for a double)  ·  C attack (with ↑ → ↓ too)  ·  F block  ·  ↓ crouch"; document.body.appendChild(k); } document.body.appendChild(D);
+  const now = { hero: () => rig.id, move: () => BT.mv.on ? "1" : "0", style: () => BT.mv.style, slow: () => String(BT.slow), foes: () => BT.foes ? "1" : "0" };
+  BT.ui = () => { D.querySelectorAll("[data-g]").forEach(g => { const v = now[g.dataset.g](); g.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === v)); }); };
+  D.addEventListener("pointerdown", e => e.stopPropagation());
+  D.addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; b.blur(); renderer.domElement.focus();
+    if (b.dataset.a) { D.classList.toggle("shut"); b.textContent = D.classList.contains("shut") ? "MORE" : "LESS"; return; }
+    const v = b.dataset.v, g = b.parentNode.dataset.g;
+    if (g === "hero") { if (v !== rig.id) beachTestGo(v); } else if (g === "move") { BT.mv.on = v === "1"; BT.mv.reset(player); } else if (g === "style") BT.mv.style = v; else if (g === "slow") BT.slow = +v;
+    else if (g === "foes") { BT.foes = v === "1"; clearBaddies(); bossIn = false; if (BT.foes) BT.set.forEach((q, i) => beachTestSpawn(i)); }
+    BT.ui(); });
+  if (innerWidth < 900 || innerHeight < 480) D.classList.add("shut"); D.querySelector("[data-a=more]").textContent = D.classList.contains("shut") ? "MORE" : "LESS";
+  beachTestGo("rose");
+}
+if (BT) { (async () => { await new Promise(r => setTimeout(r, 60)); warming = false; beachTestBoot(); document.getElementById("loading").remove(); })().catch(e => console.error("the test room", e)); }   // (?beachtest: straight into the room, no title, no loading every world first)
+else warmUp().catch(() => {}).finally(() => { warming = false; $("title").classList.remove("hidden"); document.getElementById("loading").remove(); });
 window.BERRY_UI = { get state() {           // (phone build: what's on screen, for touch.js)
   if (titleUp || comicUp || opening || edOpen || (modalOpen && koScr)) return "none";
   if (menuUp || achOpen || lvlOpen || paused || modalOpen || statsUp) return "menu";   // (the menus: the pad shows, to move through them; the corner goes back)
