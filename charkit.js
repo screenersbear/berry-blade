@@ -1586,14 +1586,23 @@ const _sl0 = new THREE.Vector3(), _sl1 = new THREE.Vector3();
 // swung round behind her along her own side (never through her or over her head), its notched edge kept down; a swing takes it back at once
 const TRAIL = { v: 25, air: .55, out: .3, in: 7 / 60, off: 15 / 60 };   // (moving faster than v px/s · its angle below level in the air · out from her side, behind · how fast it goes back, how fast it comes off for a swing)
 const _trQ = new THREE.Quaternion(), _trQ2 = new THREE.Quaternion(), _trQ3 = new THREE.Quaternion(), _trY = new THREE.Vector3(0, 1, 0), _trZ = new THREE.Vector3(0, 0, 1), _trX = new THREE.Vector3();
+// standing, she's turned part way round to you, so straight behind her is away into the picture: the blade is brought round to lie along the ground behind her as you see it, as far as her coat lets it
+const _irV = new THREE.Vector3(), _irQ = new THREE.Quaternion();
+function idleRound(p, pr, s) {
+  const k = p.idleDragK = approach(p.idleDragK || 0, Math.abs(p.vx || 0) > TRAIL.v || !(p.idleDrag > 0) ? 0 : p.idleDrag, Math.abs(p.vx || 0) > TRAIL.v ? .035 : TRAIL.in);   // (off slowly as she sets off, while she's still turning side on)
+  if (k < .001 || !pr.group.parent) return 0;
+  pr.group.parent.getWorldQuaternion(_irQ).invert(); _irV.set(-(p.face || 1), 0, 0).applyQuaternion(_irQ); let b = Math.atan2(s * _irV.z, _irV.x); if (b < 0) b += TAU;   // (behind her as you see it, turned round her side from ahead)
+  return (clamp(b, Math.PI - .6, Math.PI + IDLE_ROUND) - (Math.PI - TRAIL.out)) * sstep(0, 1, k);
+}
+const IDLE_ROUND = .45;
 function swordTrail(p, pr, g, fy, s) {
   const atk = p.atkT >= 0, on = Math.abs(p.vx || 0) > TRAIL.v && !atk && !(p.leanK > .001) && !(p.hurtT > 0) && !p.climb && !p.restNow;
-  const tr = p.trK = approach(p.trK || 0, on ? (FEEL_KIT.drag || 0) * (FEEL_KIT.trail ?? 1) * sstep(1, 2, g) : 0, atk ? TRAIL.off : TRAIL.in); if (tr <= .001) return;
+  const tr = p.trK = approach(p.trK || 0, on ? (FEEL_KIT.drag || 0) * (FEEL_KIT.trail ?? 1) * sstep(1, 2, g) : atk || p.hurtT > 0 || p.climb || p.block || p.onGround === false ? 0 : p.idleDrag || 0, atk ? TRAIL.off : TRAIL.in); if (tr <= .001) return;
   pr.group.updateMatrix(); pr.inner.updateMatrix(); _gM.multiplyMatrices(pr.group.matrix, pr.inner.matrix);
   const h = _gu.set(0, 0, 0).applyMatrix4(_gM), L = _gv.set(1.24, 0, 0).applyMatrix4(_gM).distanceTo(h), qg = pr.group.quaternion, e = sstep(0, 1, tr);
   const qc = _trQ.copy(qg).multiply(pr.inner.quaternion), x = _trX.set(1, 0, 0).applyQuaternion(qc);   // (where her pose has it now, in her body's space: +x ahead of her, s*z out at her side)
   const thT = p.onGround !== false ? Math.asin(clamp((h.y - fy) / Math.max(L, .01), .05, .95)) + .04 : TRAIL.air;   // (on the ground: down just to it from her hand)
-  const a = lerp(Math.atan2(s * x.z, x.x), Math.PI - TRAIL.out, e), th = lerp(Math.asin(clamp(-x.y, -1, 1)), thT, e);   // (turned round her side, from ahead to behind; and down)
+  const a = lerp(Math.atan2(s * x.z, x.x), Math.PI - TRAIL.out + idleRound(p, pr, s), e), th = lerp(Math.asin(clamp(-x.y, -1, 1)), thT, e);   // (turned round her side, from ahead to behind; and down)
   const qt = _trQ2.setFromAxisAngle(_trY, -s * a).multiply(_trQ3.setFromAxisAngle(_trZ, -th));   // (its flat upright, the notched edge, -y, down)
   qc.slerp(qt, sstep(0, .35, e)); pr.inner.quaternion.copy(_gq.copy(qg).invert()).multiply(qc);
 }
@@ -1609,9 +1618,10 @@ function giantSword(p, r, pr, s) {                   // the blade grown from the
     else pr.inner.rotation.y = 0;
   }
   swordTrail(p, pr, g, fy, s);                       // (ROAM: on the move, the blade trailed behind her, not carried out in front)
-  for (let it = 0; it < 4; it++) { const lo = swordLow(pr); if (lo >= fy) break;
+  const fyS = fy - .115 * c.W * sstep(0, 1, p.idleDragK || 0);   // (standing, let down till the blade's own tip is on the ground, the berries along its edge pressed into it: held up on them it lay level and looked carried)
+  for (let it = 0; it < 4; it++) { const lo = swordLow(pr); if (lo >= fyS) break;
     pr.inner.rotation.z += .05; const d = (swordLow(pr) - lo) / .05; pr.inner.rotation.z -= .05; if (Math.abs(d) < .02) break;
-    pr.inner.rotation.z += clamp((fy - lo) / d, -1, 1); }
+    pr.inner.rotation.z += clamp((fyS - lo) / d, -1, 1); }
   const dd = p.ddK = approach(p.ddK || 0, p.onGround !== false && Math.abs(p.vx || 0) > 90 && !(p.atkT >= 0) && !(p.leanK > .001) ? (FEEL_KIT.drag || 0) * sstep(1.6, 2.6, g) : 0, 5 / 60), pk = Math.max(p.leanK || 0, dd);   // (ROAM: running with it grown, its point brought down to drag along the ground, as the lean plants it)
   if (pk > .001) { const z0 = pr.inner.rotation.z; for (let it = 0; it < 4; it++) { const lo = swordLow(pr); if (lo <= fy + .01) break;   // (Rose leaning on it, swordLean: down onto the ground too, its point planted, not hung off it)
     pr.inner.rotation.z += .05; const d = (swordLow(pr) - lo) / .05; pr.inner.rotation.z -= .05; if (Math.abs(d) < .02) break;
@@ -1661,7 +1671,7 @@ const LEAN_IDLE = { after: 1, in: 1.4, out: 7 };   // (stood still this long, s;
 const leanIdleOf = p => { const L = SWORD_LEAN_IDLE[p.rig.spec.id]; return L && p.rig.prop && p.rig.prop.kind === "sword" && giantOf(p) > .5 ? L : null; };
 api.leanIdle = p => !!leanIdleOf(p);
 function swordLean(p, o, dt, sw, A, E) {
-  const L = leanIdleOf(p); if (!L) { p.leanK = 0; return; }
+  const L = dragAt(giantOf(p), p) > .5 ? null : leanIdleOf(p); if (!L) { p.leanK = 0; return; }
   if (p.leanAt !== undefined && Math.abs(api.time - p.leanAt) > .1) p.leanK = 0; p.leanAt = api.time;   // (not here a moment (a block, a climb, a seat: giantPose went no further): from nothing again, never back in where it was)
   const want = (p.stillT || 0) >= LEAN_IDLE.after && p.onGround !== false && p.atkT < 0 && !(p.hurtT > 0) && !p.fidget && !p.grow;
   p.leanK = approach(p.leanK || 0, want ? 1 : 0, dt * (want ? LEAN_IDLE.in : LEAN_IDLE.out)); if (p.leanK < .001) return;
@@ -1672,8 +1682,9 @@ function swordLean(p, o, dt, sw, A, E) {
   if (life.fNy) { const kk = sw ? "fFy" : "fNy"; o[kk] = lerp(o[kk] ?? 0, life.fNy, k); }
   const wt = lerp(P0.blade, P1.blade, f) - (o[A] + o[E]), w0 = o.wrist ?? -.6; o.wrist = lerp(w0, wt + TAU * Math.round((w0 - wt) / TAU), k);   // (the short way round from her shoulder: lowered behind her and planted)
 }
+const IDLE_DRAG = typeof location === "undefined" || !/[?&]noidledrag(&|$)/.test(location.search), dragAt = (g, p) => IDLE_DRAG && SWORD_LEAN_IDLE[p.rig.spec.id] ? sstep(1.5, 1.9, g) : 0;   // (how far Rose's grown sword is let down off her shoulder, standing: from its third size)
 function giantPose(p, o, dt = 1 / 60) {                // not in a move: too heavy to carry as it was, hanging from her shoulder and dragged behind her along the ground (its weight, her lean into it)
-  p.gripFree = false; p.gPoseK = 0; const F = p.fidget, FS = F && STRIKES[F.kind], OA = FS && FS.ownArms, own0 = OA ? clamp(Math.min((F.t - OA[0]) / .3, (OA[1] - F.t) / .3), 0, 1) : 0, fh = !!(FS && FS.freeHand && F.t > FS.freeHand[0] && F.t < FS.freeHand[1]);   // (own0: a big idle's own arms, Camila's handstand on the grown fist, the user 2026-11-02 "even with big hands")
+  p.gripFree = false; p.gPoseK = 0; p.idleDrag = 0; const F = p.fidget, FS = F && STRIKES[F.kind], OA = FS && FS.ownArms, own0 = OA ? clamp(Math.min((F.t - OA[0]) / .3, (OA[1] - F.t) / .3), 0, 1) : 0, fh = !!(FS && FS.freeHand && F.t > FS.freeHand[0] && F.t < FS.freeHand[1]);   // (own0: a big idle's own arms, Camila's handstand on the grown fist, the user 2026-11-02 "even with big hands")
                    // (gPoseK: how much the grown arm follows her posed arm instead of resting on the ground, giantArm)
   const g = giantOf(p), pr = p.rig.prop; if (g <= .005 || !pr || (pr.kind !== "gauntlet" && pr.kind !== "sword")) return;
   if (p.climb || p.zip || p.crawl || (p.sit && p.chair)) { p.gripFree = true; return; }   // (both hands her own: on the rungs, the zip line's handle, the floor; sat in a chair, her sword put by it (index.html's chairProp). Her other hand pulled over to the grown arm till 2026-11-05)
@@ -1687,6 +1698,7 @@ function giantPose(p, o, dt = 1 / 60) {                // not in a move: too hea
   if (air && armPosed(own)) p.gPoseK = 1;            // (and a jump pose of theirs that has it)
   if (pr.kind === "gauntlet") { hold(A, air ? -.15 : lerp(-.42, -.62, run)); hold(E, air ? .25 : .04); hold(Sp, .22); }   // (like a club leant on the ground behind her, out at her side)
   else if (air || run > .3) { hold(A, air ? .1 : lerp(-.18, -.42, run)); hold(E, .18); hold(Sp, .12); o.wrist = lerp(o.wrist ?? -.6, (air ? -1.9 : lerp(-2.25, -2.55, run)) - (o[A] + o[E]), w); }   // (on the move: one hand, dragged)
+  else if (dragAt(g, p) > 0) { const d = dragAt(g, p); hold(A, lerp(.3, -.72, d)); hold(E, lerp(1.55, 1.05 + .05 * Math.sin(api.time * 1.9), d)); hold(Sp, .24); o.grip = lerp(o.grip || 0, 0, w); o.wrist = lerp(o.wrist ?? -.6, lerp(2.6 - TAU, -2.32, d) - (o[A] + o[E]), w); p.idleDrag = p.fidget || p.grow ? 0 : w * d; }   // standing with it at its third and fourth sizes: too heavy to shoulder, hung behind her with its point on the ground, as she drags it (Starky, 2026-12-23: "she should drag the sword even in her idle animation when it's on stage 3 and 4"; ?noidledrag: over her shoulder, as it was)
   else { hold(A, .3); hold(E, 1.55); hold(Sp, .2); o.grip = lerp(o.grip || 0, 0, w); o.wrist = lerp(o.wrist ?? -.6, 2.6 - (o[A] + o[E]), w); }   // standing: over her shoulder, the hilt in her hand by her chest, the blade back behind her
   const RT = M.anims && M.anims.run, gr = air ? 0 : (p.gaitAmt || 0) * (p.gb ?? 1);
   if (RT && gr > .01) { const uu = (((p.gaitPh || 0) / TAU) % 1 + 1) % 1; [["armF", A], ["elbF", E], ["spF", Sp]].forEach(([k, kk]) => { if (RT[k]) o[kk] += keyvS(RT[k], uu) * gr * w; }); }   // (the run's own edits to that arm: on top of the drag)
@@ -1706,9 +1718,10 @@ function giantPose(p, o, dt = 1 / 60) {                // not in a move: too hea
   const jk = p.onGround ? Math.min(1, (p.jcharge || 0) * 1.6) : 0, st = w * (1 - (p.gaitAmt || 0)) * (air || p.hurtT > 0 ? 0 : 1) * (1 - jk); if (st < .01) { swordLean(p, o, dt, sw, A, E); return; }   // (hit: her hurt pose, not planted; winding up a big jump: down into her crouch, the user 2026-11-01 "camila doesnt crouch when she's got a big arm and is chargning her jump")
   const G0 = GIANT_STANCE[pr.kind], G = M.gstance || {}, S = {};
   for (const k in G0) if (!/^(armF|elbF|spF|blade)$/.test(k)) S[k] = G0[k];   // (the planted stance; the weapon arm's hold is above, by its move)
-  for (const k in G) if (k !== "blade") S[k] = G[k];                   // (the character's own grown standing pose over it, every part it set: the weapon arm too)
+  const dn = pr.kind === "sword" && dragAt(g, p) > .5; for (const k in G) if (k !== "blade" && !(dn && /^(armF|elbF|spF|rlF)$/.test(k))) S[k] = G[k];                   // (the character's own grown standing pose over it, every part it set: the weapon arm too)
   for (const k in S) { if (fh && /^(armB|elbB|spB|rlB)$/.test(k)) continue; const kk = sw ? SWAP[k] || k : k; o[kk] = lerp(o[kk] ?? 0, S[k], st); }   // (fh: her other arm her own, dancing)
-  if (pr.kind === "sword" && (G.blade !== undefined || G.armF !== undefined || G.elbF !== undefined)) o.wrist = lerp(o.wrist ?? -.6, (G.blade ?? G0.blade) - (o[A] + o[E]), st);   // (the blade at its angle: hers if she has one, else back over her shoulder)
+  if (dn) { const t = api.time, br = Math.sin(t * 1.9), sw2 = Math.sin(t * .6); o.lean = (o.lean || 0) + st * (.1 + .02 * sw2); o.arch = (o.arch || 0) + st * .02 * br; o.bodyY = (o.bodyY || 0) + st * .014 * br; o.headRot = (o.headRot || 0) - st * (.07 + .02 * sw2); }   // (leant into its weight, breathing)
+  if (pr.kind === "sword" && !dn && (G.blade !== undefined || G.armF !== undefined || G.elbF !== undefined)) o.wrist = lerp(o.wrist ?? -.6, (G.blade ?? G0.blade) - (o[A] + o[E]), st);   // (the blade at its angle: hers if she has one, else back over her shoulder)
   swordLean(p, o, dt, sw, A, E);                     // (stood still a moment: Rose leant on it)
   // (her other arm posed in it: still holding the grown arm, where and as she posed it, holdSolve. It let go before, 2026-11-01, and her posed hand ended up by her chin facing the other way)
 }

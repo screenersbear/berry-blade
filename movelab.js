@@ -26,7 +26,7 @@ window.BerryMove = (() => {
     heavy:  { name: "HEAVY", hips: .5, chest: .62, lag: .07, shift: .2, sink: .13, over: .24, wind: .68, hit: 1.15, rest: .78, stop: 1.7, knock: 1.45 },
     flow:   { name: "FLOWING", hips: .55, chest: .75, lag: .09, shift: .12, sink: .06, over: .1, wind: .95, hit: .95, rest: 1.15, stop: .7, knock: 1 } };
   const LIM = { knee: 142 * DEG, elbow: 146 * DEG, wrist: 70 * DEG, ankleUp: 32 * DEG, ankleDown: 58 * DEG };   // (CDC's normal ranges: knee 142, elbow 150; a wrist about 70 to 80)
-  const o = { on: true, style: "body", STYLES, WHO, LIM };
+  const o = { on: true, style: "body", STYLES, WHO, LIM, bigArm: typeof location === "undefined" || !/[?&]oldbigarm(&|$)/.test(location.search) };   // (bigArm: her grown arm inside its limits, her other hand round the front to it; ?oldbigarm: as it was)
 
   o.setup = (THREE, api) => {                        // api: hinge(t, s, front, side) → the two bones' turns, the game's hmHinge
     const V3 = THREE.Vector3, Q4 = THREE.Quaternion, UP = new V3(0, 1, 0), DOWN = new V3(0, -1, 0), X1 = new V3(1, 0, 0), Z1 = new V3(0, 0, 1), SD = ["L", "R"];
@@ -68,6 +68,69 @@ window.BerryMove = (() => {
         c.q = q.clone();
       }
       const r = c.x.lengthSq() > 1e-8 ? qv(c.x).multiply(q) : q.clone(); c.o = r.clone(); return r;
+    }
+
+    // her grown arm (Camila, sizes 2 to 4; Starky, 2026-12-22: "camila's bigger arms break in weird places"). Coming out of a rest, a spin or a wind-up it folded flat, its wrist
+    // bent right back (up to 176 degrees) or wrung round, and it crossed to the other side of her in one frame. Now: a shoulder that doesn't go through her, an elbow no further
+    // than its cuff lets it, a wrist inside BIG's limits (the forearm takes some of the turn), clear of her body and legs, off the ground, and never there in a jump
+    const BIG = { fold: [132, 124, 116], bend: 42 * DEG, twist: 48 * DEG, roll: 28 * DEG, quick: 72 * DEG, slow: 26 * DEG }, IQ = new Q4();
+    const two = (S, l1, l2, T, pole, fold) => {        // its two lengths to T, the elbow out toward pole, folded no further than fold
+      const u = T.clone().sub(S), mn = Math.sqrt(l1 * l1 + l2 * l2 + 2 * l1 * l2 * Math.cos(fold)), d = clamp(u.length(), mn, l1 + l2 - .002); if (u.lengthSq() < 1e-8) u.copy(DOWN); u.normalize();
+      const v = pole.clone().sub(S); v.addScaledVector(u, -v.dot(u)); if (v.lengthSq() < 1e-6) v.copy(X1).negate().addScaledVector(u, u.x); v.normalize();
+      const c = clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1); return [S.clone().addScaledVector(u, l1 * c).addScaledVector(v, l1 * Math.sqrt(1 - c * c)), S.clone().addScaledVector(u, d)]; };
+    const turnOf = (q, ax) => { const v = q.x * ax.x + q.y * ax.y + q.z * ax.z; return 2 * Math.atan2(v, q.w); }, wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+    const capTo = (from, to, lim) => { const an = from.angleTo(to); return an > lim ? from.clone().slerp(to, lim / an) : to; };
+    function grown(p, r, e, st, D, at, a, body, GIVE, atk, into, flip) {
+      const M = e.M, dt = e.dt, G = r.giant, s = a.s, sd = a.i ? 1 : -1, hs = G.hmHs || 1, l1 = a.la, l2 = a.lf, S = a.S, fold = BIG.fold[clamp((M.lv || 1) - 1, 0, 2)] * DEG, K = st.bg || (st.bg = { c: new V3(), tw: 0, q: {} }), hang = M.hang["hand" + s];
+      const C = M.mvC, rf = a.rf / .92, rb = M.gi.br * hs, ballAt = (W, q) => M.gi.bc.clone().multiplyScalar(hs).applyQuaternion(q.clone().multiply(hang)).add(W);
+      let t = DOWN.clone().applyQuaternion(D["upperarm" + s]), v = DOWN.clone().applyQuaternion(D["forearm" + s]), qH = D["hand" + s].clone();
+      const gd = atk ? 0 : st.guard || 0; if (gd > .001) { t.lerp(new V3(.66, -.42, sd * .62).normalize(), gd).normalize(); v.lerp(new V3(.42, .9, -sd * .28).normalize(), gd).normalize(); }   // (blocking: the big forearm up in front of her, a shield; it had gone over her head and behind it)
+      { const ci = D.chest.clone().invert(), c = t.clone().applyQuaternion(ci), z = c.z * -sd, mx = c.x < 0 ? .12 : .12 + .4 * c.x; if (z > mx) { c.z = -sd * (mx + (z - mx) * .15); t = c.normalize().applyQuaternion(D.chest); } }   // (the shoulder: across her chest only so far, and hardly at all behind her back)
+      let E = S.clone().addScaledVector(t, l1), W = E.clone().addScaledVector(v, l2); [E, W] = two(S, l1, l2, W, E, fold);
+      // clear of her: the forearm and the fist out of her trunk, head and legs, out to her side
+      const legs = SD.map(k => C["shin" + k] && { a: C["shin" + k].a.clone().applyQuaternion(D["shin" + k]).add(at["shin" + k]), b: C["shin" + k].b.clone().applyQuaternion(D["shin" + k]).add(at["shin" + k]), r: C["shin" + k].r }).filter(Boolean), all = body.concat(legs), n = new V3(), tot = new V3();
+      for (let q = 0; q < 8; q++) { const Wq = W.clone().add(tot), ps = new V3(), bl = ballAt(Wq, qH); let c = 0;
+        all.forEach((b, j) => { const gv = GIVE[j] ?? .95, one = (A0, B0, rr, k) => { const m = (b.r + rr) * gv, [d] = near(A0, B0, b.a, b.b, n); if (d >= m) return; c += m - d; n.z += sd * m * .35; if (n.z * sd < 0) n.z *= -.3; ps.addScaledVector(n.normalize(), (m - d) * k); };
+          one(E.clone().lerp(Wq, .3), Wq, rf, .9); one(bl, bl, rb, .9); });
+        if (c < .004) break; tot.addScaledVector(ps, .8); if (tot.length() > .8) tot.setLength(.8); }
+      if (dt > 0) K.c.lerp(tot, 1 - Math.exp(-dt / (tot.length() > K.c.length() ? .02 : .09)));
+      if (K.c.lengthSq() > 1e-6) [E, W] = two(S, l1, l2, W.add(K.c), E.addScaledVector(K.c, .5), fold);
+      const set = () => { t = E.clone().sub(S).normalize(); v = W.clone().sub(E).normalize(); const f = X1.clone().applyQuaternion(D["forearm" + s]); f.addScaledVector(t, -f.dot(t)); return api.hinge(t, v, f.lengthSq() > 1e-6 ? f.normalize() : X1.clone(), 1); };
+      let [qU, qF] = set();
+      // the wrist: the hand's turn off the forearm, as a bend and a twist
+      const rel = qF.clone().invert().multiply(qH), hd = DOWN.clone().applyQuaternion(rel), sw = new Q4().setFromUnitVectors(DOWN, hd.dot(DOWN) < -.999 ? new V3(.05, .998, 0).normalize() : hd), raw = wrap(turnOf(sw.clone().invert().multiply(rel), DOWN));
+      let tw = K.tw + wrap(raw - K.tw); if (Math.abs(tw) > Math.PI * 1.25 || Math.abs(raw) < 1.2) tw = raw; if (dt > 0) K.tw = tw;   // (the same way round as the frame before, so it never flips over from one end to the other)
+      const roll = clamp(tw * .45, -BIG.roll, BIG.roll); qF.multiply(about(DOWN, roll)); tw = clamp(tw - roll, -BIG.twist, BIG.twist);
+      const an = DOWN.angleTo(hd), sw2 = an > BIG.bend ? IQ.clone().slerp(sw, BIG.bend / an) : sw; sw2.premultiply(about(DOWN, -roll)).multiply(about(DOWN, roll)); qH = qF.clone().multiply(sw2).multiply(about(DOWN, tw));
+      if (gd > .001) qH.slerp(qF.clone(), gd);
+      // never there in a jump: what's left of the way is made up over the next few frames, a blow landing quicker than the rest
+      const hl = into ? .014 : .05, lim = into ? 50 * DEG : 16 * DEG, cap = into ? BIG.quick : BIG.slow, Q = K.q; [["u", qU], ["f", qF], ["h", qH]].forEach(([k, q]) => { let c = calm(st, "big" + k, q, dt, lim, hl); if (Q[k] && dt > 0) { c = capTo(Q[k], c, cap * dt * 60); st.calm["big" + k].o = c.clone(); } if (dt > 0) Q[k] = c.clone(); if (k === "u") qU = c; else if (k === "f") qF = c; else qH = c; });
+      const unbend = () => { const fd = DOWN.clone().applyQuaternion(qF), h0 = DOWN.clone().applyQuaternion(qH), al = fd.angleTo(h0), mx = 58 * DEG; if (al > mx) qH.premultiply(new Q4().setFromUnitVectors(h0, h0.clone().applyAxisAngle(h0.clone().cross(fd).normalize(), al - mx))); };
+      { const rl = qF.clone().invert().multiply(qH), h1 = DOWN.clone().applyQuaternion(rl), s1 = new Q4().setFromUnitVectors(DOWN, h1), w1 = wrap(turnOf(s1.clone().invert().multiply(rl), DOWN)), mx = BIG.twist + 12 * DEG; if (Math.abs(w1) > mx) qH = qF.clone().multiply(s1).multiply(about(DOWN, K.tw < 0 ? -mx : mx)); }
+      unbend(); E = S.clone().addScaledVector(DOWN.clone().applyQuaternion(qU), l1); W = E.clone().addScaledVector(DOWN.clone().applyQuaternion(qF), l2);
+      if (!flip && G.hmFy !== undefined) for (let q = 0; q < 4; q++) { const lo = Math.min(ballAt(W, qH).y - rb, W.y - rf * .9, E.y - rf), dd = G.hmFy + .004 - lo; if (dd <= .002) break; const v0 = DOWN.clone().applyQuaternion(qF), out = Math.max(0, .3 - (W.z - S.z) * sd) * Math.min(1, dd * 4);
+        [E, W] = two(S, l1, l2, W.clone().add(new V3(0, dd, sd * out)), E.clone().add(new V3(-.1, 0, sd * .15)), fold); const v1 = W.clone().sub(E).normalize(), dq = new Q4().setFromUnitVectors(v0, v1); qF.premultiply(dq); qH.premultiply(dq); unbend(); }   // (never in the ground: the hand comes up with the forearm, out to her side)
+      { const t1 = E.clone().sub(S).normalize(), v1 = W.clone().sub(E).normalize(), f = X1.clone().applyQuaternion(qF); f.addScaledVector(t1, -f.dot(t1)); const [u1, f1] = api.hinge(t1, v1, f.lengthSq() > 1e-6 ? f.normalize() : X1.clone(), 1), rw = wrap(turnOf(f1.clone().invert().multiply(qF), DOWN)), mx = 48 * DEG; qU = u1; if (Math.abs(rw) > mx) { const x = about(v1, -(rw - Math.sign(rw) * mx)); qF.premultiply(x); qH.premultiply(x); }
+        if (Q.u1 && dt > 0) { const lm = 80 * DEG * dt * 60, u0 = DOWN.clone().applyQuaternion(Q.u1), f0 = DOWN.clone().applyQuaternion(Q.f1); if (u0.angleTo(t1) > lm || f0.angleTo(v1) > lm) { qU = capTo(Q.u1, qU, lm); qF = capTo(Q.f1, qF, lm); qH = capTo(Q.h1, qH, lm); E = S.clone().addScaledVector(DOWN.clone().applyQuaternion(qU), l1); W = E.clone().addScaledVector(DOWN.clone().applyQuaternion(qF), l2); } } }   // (the upper arm's roll goes by the elbow, so nothing wrings between them)
+      if (dt > 0) { Q.u = Q.u1 = qU.clone(); Q.f = Q.f1 = qF.clone(); Q.h = Q.h1 = qH.clone(); }
+      D["upperarm" + s] = qU; D["forearm" + s] = qF; D["hand" + s] = qH; a.E = E; a.W = W; a.ball = ballAt(W, qH); a.rh = rb; a.ru = rf * .62; a.rf = rf;
+    }
+    // her other hand, reaching over to hold the big arm (Starky, 2026-12-22: "her right arm clips when reaching over to the left arm still"): only where it can get there
+    // round the front of her, elbow, forearm and hand all clear of her chest and of the big arm; where it can't, it lets go and is held out at her side, against the weight
+    function other(p, st, D, at, h, a, body, GIVE, atk, dt) {
+      const K = st.arm[h.i], sd = h.i ? 1 : -1, S = h.S, l1 = h.la, l2 = h.lf, n = new V3(), cq = D.chest, ax = q => q.clone().applyQuaternion(cq), fold = LIM.elbow, U = a.E.clone().sub(a.S), F = a.W.clone().sub(a.E);
+      const bigs = [{ a: a.S.clone().addScaledVector(U, .3), b: a.E, r: a.ru }, { a: a.E, b: a.W, r: a.rf }, { a: a.ball, b: a.ball, r: a.rh }];
+      const bad = (E, W) => { let c = 0; const e1 = E.clone().lerp(W, .1); body.forEach((b, j) => { const m = (b.r + h.rf) * Math.min(1, GIVE[j] + .13); c += Math.max(0, m - near(e1, W, b.a, b.b, null)[0]) + .8 * Math.max(0, (b.r + h.rh) * GIVE[j] - near(W, W, b.a, b.b, null)[0]); }); bigs.forEach(b => { c += Math.max(0, (b.r + h.rf) * .9 - near(e1, E.clone().lerp(W, .8), b.a, b.b, null)[0]) + Math.max(0, b.r + h.rh * .55 - near(W, W, b.a, b.b, null)[0]); }); return c; };
+      let best = null, bc = 1e9; const fwd = ax(X1), pole0 = S.clone().add(ax(new V3(-.2, -.7, sd * .75)));
+      for (const [k, o0, d0, rr] of [[.45, a.S, U, a.ru], [.7, a.S, U, a.ru], [.95, a.S, U, a.rf], [.3, a.E, F, a.rf]]) { const c = o0.clone().addScaledVector(d0, k), dn = d0.clone().normalize();
+        for (const w of [ax(new V3(.4, .2, sd)), ax(new V3(1, 0, sd * .5)), ax(new V3(.5, 1, sd * .3)), ax(new V3(1, .6, 0))]) { w.addScaledVector(dn, -w.dot(dn)); if (w.lengthSq() < 1e-4) continue; const T = c.clone().addScaledVector(w.normalize(), rr + h.rh * .75), far = Math.max(0, T.distanceTo(S) - (l1 + l2) * .97), cross = Math.max(0, .1 - T.clone().sub(S).dot(fwd)); if (far > .03) continue;
+          for (let q = -2; q <= 2; q++) { const u = T.clone().sub(S).normalize(), pl = pole0.clone().sub(S).applyAxisAngle(u, q * .45).add(S), [E, W] = two(S, l1, l2, T, pl, fold), c1 = bad(E, W) * 6 + far * 4 + cross + Math.abs(q) * .03 + (K.gT ? K.gT.distanceTo(T) * .5 : 0); if (c1 < bc) { bc = c1; best = [T, pl]; } } } }
+      const ok = best && bc < (K.hold ? .5 : .3); if (dt > 0) { K.hold = !!ok; st.gw = clamp((st.gw || 0) + (ok ? dt / .12 : -dt / .1), 0, 1); }
+      if (ok) { if (!K.gT) { K.gT = best[0].clone(); K.gP = best[1].clone(); } else if (dt > 0) { const k = 1 - Math.exp(-dt / .035); K.gT.lerp(best[0], k); K.gP.lerp(best[1], k); } } else if (!(st.gw > 0)) K.gT = null;
+      const rn = atk ? 0 : st.run || 0, sg = Math.sin(p.gaitPh || 0) * rn, pull = clamp(ax(X1).dot(a.W.clone().sub(a.S)) / (a.la + a.lf), -1, 1), Tf = S.clone().add(ax(new V3(l1 * ((.75 - pull * .55) * (1 - rn * .55) + sg * .55), -l1 * (1.0 - .25 * Math.abs(pull) + .25 * rn), sd * l1 * (.72 - .12 * rn)))), Pf = S.clone().add(ax(new V3(-.8, -.45, sd * .7)));   // (let go: held out to her side, drawn back as the big fist goes out and forward as it's drawn back; running, it swings with her stride)
+      const w = K.gT ? ss(0, 1, st.gw) : 0, T = Tf.clone(), P = Pf.clone(); if (w > 0) { T.lerp(K.gT, w).addScaledVector(fwd, .26 * Math.sin(Math.PI * w)); P.lerp(K.gP, w); }
+      const [E, W] = two(S, l1, l2, T, P, fold), t = E.clone().sub(S).normalize(), v = W.clone().sub(E).normalize(), [qU, qF] = api.hinge(t, v, v.clone().addScaledVector(t, -v.dot(t)).normalize(), 1);
+      D["upperarm" + h.s] = calm(st, "oth1", qU, dt, 14 * DEG, .04); D["forearm" + h.s] = calm(st, "oth2", qF, dt, 14 * DEG, .04); D["hand" + h.s] = D["forearm" + h.s].clone(); h.E = S.clone().addScaledVector(DOWN.clone().applyQuaternion(D["upperarm" + h.s]), l1); h.W = h.E.clone().addScaledVector(DOWN.clone().applyQuaternion(D["forearm" + h.s]), l2);
     }
 
     const fresh = () => ({ calm: {}, foot: [{}, {}], arm: [{ sw: 0, c: new V3() }, { sw: 0, c: new V3() }], dip: 0, dipV: 0, fall: 0, g: true, hy: null, bent: 0, hY: 0, cY: 0, cV: 0, dY: 0, sink: 0, run: 0, lead: 1, yaw: null, yv: 0, part: 0, t: 0 });
@@ -225,6 +288,8 @@ window.BerryMove = (() => {
       const A = SD.map((s, i) => { const la = R("forearm" + s).p.distanceTo(R("upperarm" + s).p), lf = R("hand" + s).p.distanceTo(R("forearm" + s).p), S = at["upperarm" + s], E = S.clone().addScaledVector(DOWN.clone().applyQuaternion(D["upperarm" + s]), la); return { s, i, la, lf, S, E, W: E.clone().addScaledVector(DOWN.clone().applyQuaternion(D["forearm" + s]), lf), rf: (C["forearm" + s] || { r: .08 }).r * .92, rh: (C["hand" + s] || { r: .05 }).r + .03 }; });
       const pr = r.prop, sword = !!(pr && pr.kind === "sword"), pi = r.spec.outfit.prop && r.spec.outfit.prop.side === "left" ? 0 : r.spec.outfit.prop && r.spec.outfit.prop.side === "near" ? (p.face > 0 ? 1 : 0) : 1, two = sword && ((p.out || {}).grip || 0) > .2, n = new V3();
       if (dt > 0) st.guard = lerp(st.guard || 0, p.block && !atk ? 1 : 0, 1 - Math.exp(-dt / (p.block ? .05 : .12)));
+      if (big >= 0 && M.gi && r.giant && !(r.giant.pk > .01) && o.bigArm) { const a = A.find(q => q.i === big), h = A.find(q => q.i !== big); grown(p, r, e, st, D, at, a, body, GIVE, atk, into, flip); if (!p.gripFree) other(p, st, D, at, h, a, body, GIVE, atk, dt); else st.gw = 0;
+        body.push({ a: a.E.clone().lerp(a.S, .55), b: a.E.clone(), r: a.ru }, { a: a.E.clone(), b: a.W.clone(), r: a.rf }, { a: a.ball, b: a.ball.clone(), r: a.rh }); GIVE.push(.85, .85, .8); } else st.bg = null;   // (and her other arm keeps out of the big one)
       A.sort((a, b) => (b.i === pi) - (a.i === pi)).forEach(a => {   // (the sword hand first, so the other can find the hilt)
         if (a.i === big) return; const K = st.arm[a.i], held = two || (sword && a.i === pi && atk);   // (held: its hand is where the sword needs it, so only the elbow moves)
         if (two && a.i !== pi) { const m = A[0], dq = D["hand" + m.s].clone().multiply((pi ? hq1 : hq0).clone().invert()), w = wr0[a.i].clone().sub(wr0[pi]).applyQuaternion(dq).add(m.W); K.grip = w.sub(a.W); } else K.grip = null;
@@ -243,7 +308,7 @@ window.BerryMove = (() => {
         if (!(sword && (a.i === pi || two))) { const f = DOWN.clone().applyQuaternion(D["forearm" + a.s]), h = DOWN.clone().applyQuaternion(D["hand" + a.s]), an = f.angleTo(h); if (an > LIM.wrist) { const x = h.clone().cross(f).normalize(); D["hand" + a.s].premultiply(about(x, an - LIM.wrist)); } }   // (5: a free hand bends no more than 70 degrees off its forearm; one on the sword is the blade's)
       });
 
-      const put = (n, h) => W.set(B[n], D[n].clone().multiply(h ? M.hang[n] : R(n).q)); ["hips", "spine", "chest", "head"].forEach(n => put(n)); SD.forEach((s, i) => { ["thigh", "shin", "foot"].forEach(n => put(n + s)); if (i !== big) ["upperarm", "forearm", "hand"].forEach(n => put(n + s, 1)); });
+      const put = (n, h) => W.set(B[n], D[n].clone().multiply(h ? M.hang[n] : R(n).q)); ["hips", "spine", "chest", "head"].forEach(n => put(n)); SD.forEach((s, i) => { ["thigh", "shin", "foot"].forEach(n => put(n + s)); if (i !== big || st.bg) ["upperarm", "forearm", "hand"].forEach(n => put(n + s, 1)); });
     };
     return o;
   };
