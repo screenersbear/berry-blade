@@ -1674,7 +1674,7 @@ function swordLean(p, o, dt, sw, A, E) {
   const L = dragAt(giantOf(p), p) > .5 ? null : leanIdleOf(p); if (!L) { p.leanK = 0; return; }
   if (p.leanAt !== undefined && Math.abs(api.time - p.leanAt) > .1) p.leanK = 0; p.leanAt = api.time;   // (not here a moment (a block, a climb, a seat: giantPose went no further): from nothing again, never back in where it was)
   const want = (p.stillT || 0) >= LEAN_IDLE.after && p.onGround !== false && p.atkT < 0 && !(p.hurtT > 0) && !p.fidget && !p.grow;
-  p.leanK = approach(p.leanK || 0, want ? 1 : 0, dt * (want ? LEAN_IDLE.in : LEAN_IDLE.out)); if (p.leanK < .001) return;
+  p.leanK = approach(p.leanK || 0, want ? 1 : 0, dt * (want ? LEAN_IDLE.in * (api.evenSpin && p.rig.hm ? .65 : 1) : LEAN_IDLE.out)); if (p.leanK < .001) return;
   const S = L[sw ? 0 : 1], k = sstep(0, 1, p.leanK), u = clamp(giantOf(p) - 1, 0, 2), i = Math.min(Math.floor(u), 1), f = u - i, P0 = S[i], P1 = S[i + 1], t = api.time;
   const br = Math.sin(t * 2.1), sway = Math.sin(t * .55), c = t % 7, tap = c > 4.6 && c < 5.8 ? Math.max(0, Math.sin((c - 4.6) * TAU * 2.5)) : 0;   // (breathing; her weight rocking on it; now and then a tap of the crossed foot)
   const life = { bodyY: .012 * br, arch: .015 * br, lean: .035 * sway, headRot: .03 * sway, headY: .22 * Math.sin(t * .31), fNy: .05 * tap };   // (and a slow look round)
@@ -3238,7 +3238,8 @@ function keyHeavy(tr, t, hits) {                    // hits: the move's (each bl
 }
 const FLOW = new Set(["wheel", "rise"]);              // (channels that flow through their keys, not snap between them: a cartwheel's turn and lift; a move's own flow: its list)
 const kv = (p, K, k, a) => { const A = p.rig.spec.move.anims, own = A && A[p.atkKind], tr = own && own[k] ? own[k] : K[k], S = STRIKES[p.atkKind], H = S && S.giant && S.hits && S.hits[0];
-  const v = FLOW.has(k) || (S && (S.flowAll || S.flow && S.flow.includes(k))) ? keyvS(tr, a) : H ? keyHeavy(tr, a, S.hits) : keySnap(tr, a);   // (a grown weapon's: the heavy curve)
+  const v = FLOW.has(k) || (S && (S.flowAll || S.flow && S.flow.includes(k) || k === "spin" && api.evenSpin && p.rig.hm && (S.giant || p.atkKind === "bx_c2"))) ? keyvS(tr, a) : H ? keyHeavy(tr, a, S.hits) : keySnap(tr, a);   // (a grown weapon's: the heavy curve)
+  // (evenSpin, 2026-12-23: the charged spins turned the whole way round in the last .07 s of it, three frames, after holding still till then: now they go round all the way through)
   const h = FEEL_KIT.antic !== 1 && S && S.hits && S.hits[0], t0 = h ? h.t0 : 0; if (!h || !(t0 > 0) || a <= 0 || a >= t0 || !tr || !tr.length) return v;
   return tr[0][1] + (v - tr[0][1]) * (1 + (FEEL_KIT.antic - 1) * Math.sin(Math.PI * a / t0)); };   // (COMBAT FEEL's anticipation: the way into a blow's first hit pulled further, easing back to the keys by the time it lands)
 function layPose(T, P, p) {                       // a character's own pose over a built-in one (lead / rear named, like the stance)

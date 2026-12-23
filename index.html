@@ -983,7 +983,7 @@ window.BERRY_BOOT = 1;                       // (three.js is here: the loading c
 const BT = window.BERRY_BEACHTEST || /[?&]beachtest(&|$)/.test(location.search) ? { mv: null, slow: 1, foes: true, respawn: 2.5 } : null;
 // the movement (movelab.js) in every level, with the BODY FIRST blows: the test room's, the default since 2026-12-22 (Starky: "it feels much better, way better", then
 // yes to it in the main game). ?oldmove: as it was before
-const MOVE = window.BerryMove && !/[?&]oldmove(&|$)/.test(location.search) ? window.BerryMove.setup(THREE, { hinge: (...a) => hmHinge(...a) }) : null;
+const MOVE = window.BerryMove && !/[?&]oldmove(&|$)/.test(location.search) ? window.BerryMove.setup(THREE, { hinge: (...a) => hmHinge(...a), get blade() { return KIT.GIANT_SWORD; } }) : null;
 // the eight combat ideas from the test room, in every level (Starky, 2026-12-22: "all the combat changes looks great. let's add all of this to the main game"): combo rhythm, hit pause,
 // hit direction, counterweight, follow-through, clear tells, run-in, fight idle. ?noideas: without them; ?noideas=tells,runin: without those (the names are movelab.js's o.IDEAS)
 const idea = k => !!(MOVE && MOVE.on && MOVE.ideas[k]);
@@ -1680,6 +1680,7 @@ function group(parent, x = 0, y = 0, z = 0) { const g = new THREE.Group(); g.pos
 // Built from JSON specs by the shared character kit (charkit.js), the same code the character editor (editor.js) previews with,
 // so a character tweaked in the editor looks and moves the same here.
 const KIT = StarkyCharKit(THREE, { parent: actors, shadowParent: scene, X, Y });
+KIT.evenSpin = !!(MOVE && MOVE.mends);              // (the charged spins turned evenly, with the mended poses: ?oldposes without)
 if (SHADE) KIT.shadeHook = SHADE.patch;            // (an applied look on the characters too, after their paper skin)
 const { Tube, updateChains, toonT, canvasTex, cv2, fillPoly, circ, rounded, FWD, UPV } = KIT.util;
 // ══ COMBAT FEEL (the user, 2026-10-30: "try this for the combat but save where it's now", with a spec, kept word for word in
@@ -2434,7 +2435,10 @@ function heroModelSync(p, r, dt = 0) {               // each frame, after her ow
     W.set(B["hand" + sd], (M.sw && pr && pr.kind === "sword" && pr.inner && i === propI ? hmBodyQ(pr.inner, r.body).multiply(M.sw.HQ).multiply(M.hang["hand" + sd].clone().invert()).multiply(HM_Q.setFromAxisAngle(HM_UP, -M.tw[i])) : pr && pr.fist && i === propI ? hmBodyQ(pr.fist, r.body) : r.hands[i].quaternion.clone()).multiply(HM_Q.setFromAxisAngle(HM_UP, M.tw[i])).multiply(M.hang["hand" + sd])); }   // (the gauntlet hand: its fist's turn and bend. tw: her hands hang palm forward, the model's palm in)
     hmLeg(r, W, i, sd, H, hipsQ, !!p.onGround);
   });
-  if (MOVE && mode === "play" && !hideout && !opening && !p.bus && !(rideS && rideS.road)) MOVE.pose(p, r, { M, W, H, dt, fight: idea("idle") && (time - (p.fightT ?? -99) < 4 || (p === player && foeNear(p))), S: KIT.STRIKES[p.atkKind], big: big ? propI : -1, floorAt: p.plat ? null : x => { const y = groundAt(x / S); return y === null || Math.abs(y - p.y) > 26 ? 0 : (p.y - y) * S / (r.root.scale.x || 1); }, drop: p.onGround ? 0 : ((groundAt(p.x) ?? 9e3) - p.y) * S });   // (the MOVE LAB's layer over the pose: you and whoever's out with you, in play)
+  const mv = MOVE && mode === "play" && !hideout && !opening && !p.bus && !(rideS && rideS.road), fight = mv && idea("idle") && (time - (p.fightT ?? -99) < 4 || (p === player && foeNear(p))), drop = p.onGround ? 0 : ((groundAt(p.x) ?? 9e3) - p.y) * S;
+  if (mv && MOVE.mends && r.yaw && !p.sit) { const Y1 = p.yaw || 0, wr = v => Math.atan2(Math.sin(v), Math.cos(v)); r.mvYh = p.dodge || p.tackle || p.atkT >= 0 ? 2 : Math.max(0, (r.mvYh || 0) - 1); if (r.mvYw === undefined || dt > .1 || r.mvYh) r.mvYw = Y1; if (dt > 0) r.mvYw += clamp(wr(Y1 - r.mvYw), -.55 * dt * 60, .55 * dt * 60); const d = wr(r.mvYw - Y1); if (Math.abs(d) > .002) { r.yaw.rotation.y += d; r.yaw.updateMatrixWorld(true); } } else r.mvYw = undefined;   // (turned round over four or five frames, not two: ?oldposes as it was)
+  if (mv) MOVE.pose(p, r, { M, W, H, dt, fight, S: KIT.STRIKES[p.atkKind], big: big ? propI : -1, floorAt: p.plat ? null : x => { const y = groundAt(x / S); return y === null || Math.abs(y - p.y) > 26 ? 0 : (p.y - y) * S / (r.root.scale.x || 1); }, drop });   // (the MOVE LAB's layer over the pose: you and whoever's out with you, in play)
+  if (mv) MOVE.mend(p, r, { M, W, H, dt, fight, S: KIT.STRIKES[p.atkKind], big: big ? propI : -1, drop, lip: p.ledge ? { x: X(p.ledge.ex), y: Y(p.ledge.ly) } : null });   // (and the poses mended over it, 2026-12-23: ?oldposes without)
   hmGaze(p, r, M, W, dt);
   const open = !!(pr && pr.open && (p.palm || 0) > .5), out = new Map();   // (her gauntlet fist: shut, but for the open palm)
   M.list.forEach(b => {                              // (parents first: each bone's own turn is its parent's undone, then the one wanted)
@@ -27820,7 +27824,7 @@ function consHold() {                                // (render, after her rig's
   if (!p || !p.cons || !rig) { C.G.visible = false; $("cons").classList.remove("on"); consFrameOff(); return; }   // (gone without closing it: off to the title, a new run)
   const a = rig.hands[0].position, b = rig.hands[1].position; C.G.position.set((a.x + b.x) / 2 + .03, (a.y + b.y) / 2 + .05, (a.z + b.z) / 2);
   C.G.rotation.set(0, -Math.PI / 2, 0); C.G.rotateX(-.55); C.G.scale.setScalar(1);
-  if (rig.prop) { rig.prop.group.visible = false; rig.hands.forEach(h => { h.visible = true; }); }
+  if (rig.prop) { rig.prop.group.visible = false; if (!rig.hm || rig.hmCodeOn) rig.hands.forEach(h => { h.visible = true; }); }
   if (rig.giant) { rig.giant.grp.visible = false; rig.arms.forEach(t => { t.mesh.visible = true; }); }   // (grown: that too)
 }
 const _cpM = new THREE.Matrix4(), _cpQ = new THREE.Quaternion(), _cpV = new THREE.Vector3(), _cpS = new THREE.Vector3(), _cpD = new THREE.Vector3(), _cpX = new THREE.Vector3(), _cpY = new THREE.Vector3(), _cpZ = new THREE.Vector3(0, 0, 1), _cpN = new THREE.Vector3();
@@ -27833,7 +27837,12 @@ function propTo(pr, P, d, n, so, rg = rig) {                   // (the sword out
   pr.inner.rotation.set(0, 0, 0); _cpY.crossVectors(n, d); _cpM.makeBasis(d, _cpY, n); _cpQ.setFromRotationMatrix(_cpM);
   _cpV.copy(P).sub(_cpX.set(0, -.085 * so, 0).applyQuaternion(_cpQ));
   _cpM.compose(_cpV, _cpQ, _cpS.setScalar(so)); pr.group.parent.updateMatrixWorld(true); _cpM.premultiply(new THREE.Matrix4().copy(pr.group.parent.matrixWorld).invert()); _cpM.decompose(pr.group.position, pr.group.quaternion, pr.group.scale);
-  rg.hands.forEach(h => { h.visible = true; });
+  if (rg.hm && !rg.hmCodeOn) hmSwordPut(pr, rg.hm); else rg.hands.forEach(h => { h.visible = true; });
+}
+function hmSwordPut(pr, M) {                          // (the same for a hero made as a model: her model's own sword there, off its hand. It had stayed in her fist up a ladder and through a hole, with the hidden body's two hands showing: 2026-12-23)
+  const S = M.sw; if (!S || !S.bone.parent) return; const c = pr.inner.scale, cl = KIT.GIANT_SWORD[M.lv || 0] || KIT.GIANT_SWORD[0], h = S.bone.parent; h.updateWorldMatrix(true, false); pr.inner.updateWorldMatrix(true, false);
+  pr.inner.matrixWorld.decompose(_cpV, _cpQ, _cpS); const k = h.getWorldScale(_cpS).x;
+  S.bone.matrix.copy(h.matrixWorld).invert().multiply(_cpM.compose(_cpV, _cpQ, _cpS.set(k * c.x / cl.L, k * c.y / cl.W, k * c.z / cl.T))).multiply(_cpM.makeRotationFromQuaternion(_cpQ.copy(S.Fq).invert())).multiply(_cpM.makeTranslation(-S.O.x, -S.O.y, -S.O.z)); S.bone.matrixWorldNeedsUpdate = true;
 }
 function zipHands() {                                // (render, after her rig's sync: on the zip line, how high her hands reach over her feet; her feet hung that far under the handle's bar, zipH)
   const p = player; if (!p || !p.zip || !rig || !rig.hands) return; let top = -1e9; rig.root.updateMatrixWorld(true); hmHands(rig).forEach(h => { h.getWorldPosition(_cpV); top = Math.max(top, _cpV.y); });   // (the hands drawn: for a hero made as a model, the model's, not her hidden code ones)
@@ -27851,10 +27860,10 @@ function backProp() {                                // (render, after her rig's
   const p = player, pr = rig && rig.prop, ch = rig && rig.chest; if (!p || !(p.climb || p.crawl) || p.sit || !pr || pr.kind !== "sword" || !pr.group.parent || !ch) return;
   const so = pr.group.getWorldScale(_cpS).x, B = rig.spec.body, cr = .2 * B.girth * rig.D.chest + .07, sc = pr.inner.scale, k = Math.min(1, 1.3 / Math.max(1, sc.x));
   if (k < 1) sc.set(sc.x * k, sc.y * Math.max(k, .7), sc.z);   // (grown: carried smaller on her back)
-  ch.updateMatrixWorld(true); _cpQ.setFromRotationMatrix(_cpM.extractRotation(ch.matrixWorld));
+  const M = rig.hm && !rig.hmCodeOn && rig.hm.sw ? rig.hm : null, C = M && M.mvC && M.mvC.chest; if (M) { M.B.chest.updateWorldMatrix(true, false); M.B.chest.getWorldQuaternion(_cpQ).multiply(M.rest.get(M.B.chest).q.clone().invert()); } else { ch.updateMatrixWorld(true); _cpQ.setFromRotationMatrix(_cpM.extractRotation(ch.matrixWorld)); }   // (a model's: her own chest)
   const L = propTip(pr) * sc.x * so, a = .45;
   _cpD.set(0, -Math.cos(a), Math.sin(a)).applyQuaternion(_cpQ).normalize(); _cpX.set(-1, 0, 0).applyQuaternion(_cpQ).normalize();   // (down her back, a little across it; its flat facing out from her back)
-  _cpN.set(-cr, 0, 0); ch.localToWorld(_cpN); _cpN.addScaledVector(_cpD, -L * .42);   // (its middle on her back, the grip up over her shoulder)
+  if (M) { M.B.chest.getWorldPosition(_cpN).addScaledVector(_cpX, (C ? C.r : .18) + .1).addScaledVector(_cpD, -.12); } else { _cpN.set(-cr, 0, 0); ch.localToWorld(_cpN); } _cpN.addScaledVector(_cpD, -L * (M ? .24 : .42));   // (its middle on her back, the grip up over her shoulder)
   propTo(pr, _cpN, _cpD, _cpX.clone(), so);
 }
 const BUS_DRIVE = { armF: 1.3, elbF: .65, spF: 0, armB: 1.3, elbB: .65, spB: 0, lean: .08 };   // (at the wheel: both hands out on it, the user, 2026-11-09: "noro in la guagua is moving around and doesn't look like he's driving.")
@@ -32342,7 +32351,7 @@ function beachTestGo(hero) {                          // (into the room as this 
 }
 function beachTestBoot() {
   BT.set = [["leafy", "red", 1350], ["stumpy", "bark", 1720], ["mossback", "olive", 2250]]; BT.wait = [0, 0, 0];   // (a light one, a middling one, a heavy one)
-  BT.mv = MOVE || window.BerryMove.setup(THREE, { hinge: hmHinge }); window.__BT = BT; Object.assign(BT, { size: 0, kit: KIT, sizeTo: beachTestSize, hero: beachTestGo, spawn: i => beachTestSpawn(i), atk: ATK, strikes: KIT.STRIKES, strike: k => { player.chain = null; startStrike(player, k); player.solo = true; }, clear: () => { BT.foes = false; clearBaddies(); bossIn = false; } });
+  BT.mv = MOVE || window.BerryMove.setup(THREE, { hinge: hmHinge, blade: KIT.GIANT_SWORD }); window.__BT = BT; Object.assign(BT, { size: 0, kit: KIT, sizeTo: beachTestSize, hero: beachTestGo, spawn: i => beachTestSpawn(i), atk: ATK, strikes: KIT.STRIKES, strike: k => { player.chain = null; startStrike(player, k); player.solo = true; }, clear: () => { BT.foes = false; clearBaddies(); bossIn = false; } });
   titleUp = false; $("title").classList.add("hidden");
   const D = document.createElement("div"); D.id = "btPanel";
   D.innerHTML = `<style>
