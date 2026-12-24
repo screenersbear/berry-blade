@@ -442,6 +442,10 @@ window.BerryMove = (() => {
         const a = kk("hook", !rose && /^atk_c_(hook|airhook)$/.test(kd) && p.atkT > h0 - .03 && p.atkT < h1 + .16, .05, .14); if (a > .002) { add(a, { hips: [0, sgn(fi) * -.25], spine: [.05, sgn(fi) * -.35], chest: [.08, sgn(fi) * -.5], head: [0, sgn(fi) * .3] }); hand(fi, a, .62, -.03, -.1, [0, .2, 1]); }
         const c = kk("launch", !rose && kd === "atk_c_launch" && p.atkT > h0 + .03 && p.atkT < h1 + .16, .06, .14); if (c > .002) hand(wi, c, .46, .6, -.02, [.2, -.6, .8]); }
 
+      // THE BURDEN (index.html, burLink): hand in hand, a hand held in her sister's, whatever else she's doing
+      { const l = p.link, w = kk("link", !!l && !p.climb && !p.dead, .14, .12); if (l) Z.lk = l.v.clone().applyMatrix4(_bw.copy(r.body.matrixWorld).invert());
+        if (w > .002 && Z.lk) hands[fi].push({ w, v: Z.lk.clone(), body: true, pole: new V3(-.2, -.7, sgn(fi) * .8) }); }
+
       // ── putting it on her: the arms go round with the chest, then to where a pose wants the hands; the legs to where the feet are
       if (!p.dead) { const dq = D.chest.clone().multiply(chest0.invert()); SD.forEach((s, i) => ARM.forEach(n => { D[n + s].premultiply(dq); })); }
       spine();

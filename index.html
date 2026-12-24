@@ -1566,6 +1566,7 @@ claySet(clayOn);
 // beach house or character select. CLAYL: the shadow map's size, how far past the screen it reaches, its softness and bias (units)
 const CLAYL = { sz: 2048, ext: 1.2, soft: .07, bias: .05, exp: 1.5, skyS: 1.25, skyT: .78, skyM: .4, roomSky: "#d6eef4", roomAo: 1.2, roomExp: 1.25, lod: .5 }, CLAY_CAST = 7, CLAY_RECV = 8;   // (room: the CLAY TEST ROOM's haze, how deep its scenery's creases, its exposure: its set is brighter than the woods', 1.25 matched the mockup's spread of darks and lights)   // (sky: the room's own hue, paler: the mockup's far bushes fade to a pale haze, so the picture has depth)   // (exp: the filmic grade's exposure; 1.05 as the mockup's came out darker than the game: the user, 2026-11-09 "theres something much brighter and vibrant about the mockup")
 let clayWorld = true;                                // the game's look in its hand-made worlds (CLAY_WORLDS): clay (the user, 2026-11-09: "this should all be live in the main game now, not in new game in clay"; till then only behind CLAY TEST WORLD)
+const DEEP_BACK = !/[?&]flatback(&|$)/.test(location.search);   // DEEP BACKGROUNDS (Starky, 2026-12-24: "it looks almost like a wall of green in the background, which feels unnatural. can you audit the stages i've designed and fix stuff like that?"; ?flatback: as they were)
 const CLAY_WORLDS = new Set([0, 1, 9]);   // (the hand-made worlds in clay: the woods, the waves, the beach)
 const CLAY_LITE = (() => { try { const q = new URLSearchParams(location.search).get("lite"); if (q !== null) return q !== "0"; } catch (e) { } return true; })();   // (phone build: on. The lighter clay: coarser pieces, same light and passes. The phone build's is on; ?lite / ?lite=0 tries either)
 let clayRT = null, clayAoRT = null, clayFogC = false, clayPk = 0;
@@ -1613,7 +1614,8 @@ const bgDM = (() => { const B = window.BerryShading; if (!SHADE || !B || !B.CLAY
 const BG_SOFT = 1, BG_Z = [6, 26];                   // the backgrounds' softness: how much (0: sharp), and from how far behind the play it starts to how far it's full
 const BG_KEEP_R = 8, _bgV = new THREE.Vector3();     // (a see-through piece reaching further than this from its middle stays out of the depth: the hazes, murk and light shafts across a screen (Volt Keep, the candy works, the Deep: 13 to 100), the sky)
 function bgKeep(o, m, act) {                         // (a see-through piece that belongs to the play stays in the depth: the characters' glows, swing trails and fades, the scenery's from where the softness starts forward (a sign, a ring on the ground), a foreground trunk faded, so neither it nor what shows through it is softened. The user, 2026-11-21: "blurring parts of the play area and the characters, not just the far background")
-  if (!o.isMesh || !m.colorWrite || (m.transparent && m.opacity < .02)) return false; if (act > 1) return true;   // (act 1: the characters' tree; 2: a piece marked bgNear, whatever its size. Gone to nothing: out)
+  if (!o.isMesh || !m.colorWrite || (m.transparent && m.opacity < .02) || (o.userData.bgOut && DEEP_BACK)) return false; if (act > 1) return true;   // (act 1: the characters' tree; 2: a piece marked bgNear, whatever its size. Gone to nothing: out)
+  if (DEEP_BACK && !act && m.blending === THREE.AdditiveBlending) return false;   // (a glow in the scenery has no edge of its own: its sheet in the depth cut a square out of HERO LIGHT's shade)
   const s = o.geometry && o.geometry.boundingSphere; if (!s) return !!act;   // (a swing trail is never measured (always drawn): kept)
   const r = s.radius * o.matrixWorld.getMaxScaleOnAxis(); if (r > BG_KEEP_R) return false;
   return !!act || _bgV.copy(s.center).applyMatrix4(o.matrixWorld).z + r > -BG_Z[0];
@@ -3504,6 +3506,7 @@ function buildLevel(k = 0, seed = k, bep = null, st = {}) {
   const M = tropMats(), bushMs0 = ["#4f8a49", "#3f7a40", "#5f9a52"].map(c => toon(c)), barkPitM = toon("#6b5040");
   const bgY = ((st.elev ?? 1) >= 2 ? -14 : (1 - (st.elev ?? 1)) * ROW_RISE * S) - (st.drop || 0) * S;     // the forest round about: up above us in the ravine (row C), its canopy far below up top (row A) (and down with a lower floor: st.drop)
   const FB = STITCH.has(world) ? -(SEAM_T - 6 + (st.drop || 0)) * S : -12, fy = y => Math.max(Y(y), FB + .1);   // (st.drop: a room with none under it, its floor that much lower: the woods' background row BB)   // the floor's underside: a stitched world's floors are slabs, the room below's ceiling, above the edge it shares with it
+  const HB = DEEP_BACK && world === 9 && bgY > .5 && clayWorld && window.BerryClayRoom && BerryClayRoom.hillAt, hillB = HB ? BerryClayRoom.hillAt(1.5, bgY, clayOx(STAGES.indexOf(st))) : null, wallT = hillB ? 1.6 : bgY, byAt = (x, z) => z < -9.5 ? (hillB ? hillB(x, z) - .1 : bgY) : gAt(x);   // (the rainforest at the beach's end: a low lip of earth and a hillside behind the path, as in the woods' own rooms, not a bare wall of earth with leaves stuck on it)
   // ground
   const pitKeep = new Set();
   if (st.open) { }                                   // (open: high in the trees, nothing underfoot but the bridge; the forest's A2 and A3, 2026-10-24)
@@ -3634,13 +3637,14 @@ function buildLevel(k = 0, seed = k, bep = null, st = {}) {
     for (let i = 0; i < len * .5; i++) scene.add(at(mk(new THREE.IcosahedronGeometry(R(.18, .32), 0), null, { mat: toon("#9fe0c0"), ol: 0 }), x0 + R(.3, len - .3), uy - .05, R(-7, 3)));   // pale glowcaps
   }
   if (bgY > .5) {                                    // down in the ravine: its back wall, roots and rocks, the forest floor up on top
-    scene.add(at(mk(new THREE.BoxGeometry(WX + 62, bgY + 9, 2.2), null, { mat: mDirt, ol: 0 }), WX / 2, (bgY - 9) / 2, -10.3));
-    scene.add(at(mk(new THREE.BoxGeometry(WX + 62, .45, 60), null, { mat: mGrass, ol: 0 }), WX / 2, bgY - .2, -40));
-    const mWallRock = toon("#3c5646"); for (const sl of W.steps(1.6, 3, 14, 16, 2101)) inSlot(sl, x => { const r = R(.35, .8); scene.add(at(mk(new THREE.DodecahedronGeometry(r, 0).scale(1, .8, .35), null, { mat: mWallRock, ol: 0 }), x, R(.4, bgY - .4), -9.3)); });
-    for (const sl of W.steps(.8, 1.8, 14, 16, 2102)) inSlot(sl, x => { const r = R(.4, 1.1), m = mk(new THREE.DodecahedronGeometry(r, 0).scale(R(1.1, 1.9), R(.6, 1), .35), null, { mat: rng() < .5 ? M.moss : bushMs0[1], ol: 0 }); m.rotation.z = R(0, TAU); scene.add(at(m, x, R(.3, bgY - .2), -9.15)); });   // moss grown over the red earth (turned every which way, so it doesn't tile)
-    for (const sl of W.steps(1.1, 2, 14, 16, 2103)) inSlot(sl, x => { const r = R(.6, 1.1); scene.add(at(mk(new THREE.IcosahedronGeometry(r, 0).scale(1.3, .8, 1), null, { mat: bushMs0[(x * 7 | 0) & 1 ? 0 : 2], ol: 0 }), x, bgY + r * .2, -9.6)); });   // a bushy lip along the top
-    for (const sl of W.scatter(Math.round(12 * WS), 12, 12, 2104)) inSlot(sl, x => { const g = tropGroundFern(scene, M, x, R(.8, bgY - .6), -9, rng, R(.8, 1.2)); g.rotation.x = 1.15; });   // ferns growing out of the wall
-    for (const sl of W.steps(.5, 1.3, 14, 16, 2105)) inSlot(sl, x => { const hl = R(.6, 2.6), v = mk(new THREE.CylinderGeometry(.04, .02, hl, 4), null, { mat: rng() < .6 ? mMoss : toon("#6b5040"), ol: .012 }); at(v, x, bgY - hl / 2, -9.1); scene.add(v); });
+    scene.add(at(mk(new THREE.BoxGeometry(WX + 62, wallT + 9, 2.2), null, { mat: mDirt, ol: 0 }), WX / 2, (wallT - 9) / 2, -10.3));
+    if (hillB) { const h = BerryClayRoom.hillside(THREE, { toon, layer: CLAY_CAST, lod: CLAY_LITE ? CLAYL.lod : 1 }, -31, WX + 31, -9.3, -33, hillB, clayOx(STAGES.indexOf(st))); h.userData.clayDone = true; scene.add(h); }
+    else scene.add(at(mk(new THREE.BoxGeometry(WX + 62, .45, 60), null, { mat: mGrass, ol: 0 }), WX / 2, bgY - .2, -40));
+    const mWallRock = toon("#3c5646"); for (const sl of W.steps(1.6, 3, 14, 16, 2101)) inSlot(sl, x => { const r = R(.35, .8); scene.add(at(mk(new THREE.DodecahedronGeometry(r, 0).scale(1, .8, .35), null, { mat: mWallRock, ol: 0 }), x, R(.4, wallT - .4), -9.3)); });
+    for (const sl of W.steps(.8, 1.8, 14, 16, 2102)) inSlot(sl, x => { const r = R(.4, 1.1), m = mk(new THREE.DodecahedronGeometry(r, 0).scale(R(1.1, 1.9), R(.6, 1), .35), null, { mat: rng() < .5 ? M.moss : bushMs0[1], ol: 0 }); m.rotation.z = R(0, TAU); const y = R(.3, wallT - .2); if (!hillB || Math.abs(x * 9.1) % 1 < .5) scene.add(at(m, x, y, -9.15)); });   // moss grown over the red earth (turned every which way, so it doesn't tile)
+    for (const sl of W.steps(1.1, 2, 14, 16, 2103)) inSlot(sl, x => { const r = R(.6, 1.1); if (hillB && Math.abs(x * 13.7) % 1 > .3) return; scene.add(at(mk(new THREE.IcosahedronGeometry(r, 0).scale(1.3, .8, 1), null, { mat: bushMs0[(x * 7 | 0) & 1 ? 0 : 2], ol: 0 }), x, wallT + r * .2, -9.6)); });   // a bushy lip along the top (a bush here and there where a hillside goes on behind it: all along, it looked like a wall of boulders)
+    for (const sl of W.scatter(Math.round(12 * WS), 12, 12, 2104)) inSlot(sl, x => { const g = tropGroundFern(scene, M, x, R(.8, Math.max(.9, wallT - .6)), -9, rng, R(.8, 1.2)); g.rotation.x = 1.15; });   // ferns growing out of the wall
+    for (const sl of W.steps(.5, 1.3, 14, 16, 2105)) inSlot(sl, x => { const hl = R(.6, 2.6) * Math.min(1, wallT / 2.6), v = mk(new THREE.CylinderGeometry(.04, .02, hl, 4), null, { mat: rng() < .6 ? mMoss : toon("#6b5040"), ol: .012 }); at(v, x, wallT - hl / 2, -9.1); scene.add(v); });
   } else if (bgY < -.5) {                            // up high: our ground ends in a cliff at the back, the forest's canopy far below
     for (const sl of W.steps(.9, 1.8, 14, 16, 2106)) inSlot(sl, x => { const r = R(.6, 1.3), y = R(-3, -.6); if (!st.bgRow) scene.add(at(mk(new THREE.DodecahedronGeometry(r, 0), null, { mat: mStone, ol: .03 }), x, y, -9.1)); });   // (not in the woods' background: no cliff's edge behind its bridges, vines and drops, so they hung in the air. The user, 2026-11-02: "in BA6(?) where you can jump down, there's like rocks and stuff up floating in the air")
   }
@@ -3652,7 +3656,7 @@ function buildLevel(k = 0, seed = k, bep = null, st = {}) {
     if (Math.abs(x - WX / 2) < 5 && z > -14) return;     // keep the sunlit clearing open
     if (bgY < -.5 && z > -10.5) return;              // (up high there's nothing behind us but the drop)
     if (CEILS.some(([c0, c1, , hd]) => !hd && x > X(c0) - 1 && x < X(c1) + 1) && z > -9.5) return;   // under the overhang: no trees through it
-    const ol = z > -14 ? .06 : 0, by = z < -9.5 ? bgY : gAt(x), roll = rng();
+    const ol = z > -14 ? .06 : 0, by = byAt(x, z), roll = rng();
     if (roll < .3) { const n = rng() < .5 ? 3 : 2; for (let j = 0; j < n; j++) tropPalm(scene, M, x + R(-1.2, 1.2), by, z + R(-.8, .8), rng, { h: R(6.5, 10.5), lean: R(-.28, .28), ol }); }
     else if (roll < .5) tropTreeFern(scene, M, x, by, z, rng, { h: R(4.5, 7.5), ol });
     else if (roll < .62) tropYagrumo(scene, M, x, by, z, rng, { h: R(8.5, 11.5), ol });
@@ -3660,7 +3664,7 @@ function buildLevel(k = 0, seed = k, bep = null, st = {}) {
     else if (roll < .75) { tropFlamboyan(scene, M, x, by, z, rng, { h: R(5, 6.8), ol }); if (z > -9.5) petalsAt.push([x, z]); }
     else tropTabonuco(scene, M, x, by, z, rng, { h: R(9.5, 12.5), ol });
   });
-  { const x = WX * R(.2, .8), z = -R(15, 21); tropCeiba(scene, M, x, bgY > .5 || bgY < -.5 ? bgY : gAt(x), z, rng, { h: R(12, 14), ol: .04 }); }   // the great ceiba
+  { const x = WX * R(.2, .8), z = -R(15, 21); tropCeiba(scene, M, x, hillB ? byAt(x, z) : bgY > .5 || bgY < -.5 ? bgY : gAt(x), z, rng, { h: R(12, 14), ol: .04 }); }   // the great ceiba
   if (!(bgY < -.5)) for (const sl of W.scatter(Math.round(14 * WS), 10, 10, 2111)) inSlot(sl, x => { const z = -R(5, 12);   // lianas hanging out of the canopy
     if (Math.abs(x - WX / 2) < 4 || CEILS.some(([c0, c1, , hd]) => !hd && x > X(c0) - 1 && x < X(c1) + 1)) return; tropLiana(scene, M, x, (z < -9.5 ? bgY : 0) + R(10, 13.5), z, R(4, 8), rng); });
   for (const sl of W.steps(14, 24, 30, 30, 2112)) inSlot(sl, x => tropMogote(scene, M, x, Math.min(bgY, 0) - 2, -R(48, 66), rng, R(6, 10), R(13, 22)));   // the mogotes far off
@@ -4039,7 +4043,7 @@ void main() {
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
 }`;
-const SEA_FS = `uniform vec3 cDeep, cMid, cLight, cFoam, cLine; uniform float uT, uClay;
+const SEA_FS = `uniform vec3 cDeep, cMid, cLight, cFoam, cLine; uniform float uT, uClay, uHigh;
 varying float vH; varying vec3 vW; varying vec3 vN;
 #include <fog_pars_fragment>
 float band(float q, float w) { float fw = fwidth(q), d = abs(fract(q) - .5) * 2.0; return (1.0 - smoothstep(fw * 1.5, fw * 3.0 + w, d)) * (1.0 - smoothstep(.2, .6, fw)); }
@@ -4061,9 +4065,17 @@ void main() {
     float q = sin(vW.x * 1.3 + uT * .4 + sin(vW.z * .9)) * .5 + sin(vW.z * 1.9 - uT * .3 + vW.x * .5) * .5;
     cc = mix(cc, cFoam, smoothstep(.8, .83, k + q * .07 + d1 * .025 * fd));   // (the foam's edge lumpy)
     c = cc * (.74 + .38 * d) + pow(max(dot(reflect(-L, nn), vec3(0.0, .35, .94)), 0.0), 6.0) * .035; }   // (matt: the plastic shine (.1) down to a clay's dull sheen. The user, 2026-11-09: "can the water in backgrounds looks. little more claylike?")
+  #ifdef USE_FOG
+  if (uHigh > .5) c = mix(c, mix(cMid, cLight, .3), .8 * smoothstep(60.0, 170.0, vFogDepth));   // (seen from up on the beach's bluff: the far swells run together into blue)
+  #endif
   gl_FragColor = vec4(c, 1.0);
   #include <colorspace_fragment>
+  #ifdef USE_FOG
+  if (uHigh > .5) gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, .3 * smoothstep(fogNear, fogFar, vFogDepth) + .4 * smoothstep(150.0, 285.0, vFogDepth));   // (and stay sea right out to the horizon: the haze was all of it by half way, a blank pale wall)
+  else {
   #include <fog_fragment>
+  }
+  #endif
 }`;
 const swellJS = (x, z, t) => Math.sin(x * .31 + z * .17 + t * .5) * .5 + Math.sin(x * .67 - z * .29 - t * .36) * .26
   + Math.sin(-x * .19 + z * .55 + t * .62) * .3 + Math.sin(x * 1.5 + z * .85 + t * 1.05) * .09;
@@ -4111,7 +4123,7 @@ void main() {
 const clipVS = vs => "#include <clipping_planes_pars_vertex>\n" + vs.replace("gl_Position = projectionMatrix * mvPosition;", "gl_Position = projectionMatrix * mvPosition;\n  #include <clipping_planes_vertex>");   // (cut at a screen's edge while the camera pans to the next, as the rest of it is: the sea, the waves' curls and every rock
 const clipFS = fs => "#include <clipping_planes_pars_fragment>\n" + fs.replace("void main() {", "void main() {\n  #include <clipping_planes_fragment>");   //  went on drawn whole, the new screen's over the old one's half: the user 2026-10-25, "things that pop in and out ... as you change screens")
 const shaderMat = (vs, fs, u, extra) => new THREE.ShaderMaterial({ uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, u]), vertexShader: clipVS(vs), fragmentShader: clipFS(fs), fog: true, clipping: true, ...extra });
-const seaCols = () => ({ uClay: { value: 0 }, cDeep: { value: new THREE.Color() }, cMid: { value: new THREE.Color() }, cLight: { value: new THREE.Color() }, cFoam: { value: new THREE.Color() }, cLine: { value: new THREE.Color() } });
+const seaCols = () => ({ uClay: { value: 0 }, uHigh: { value: 0 }, cDeep: { value: new THREE.Color() }, cMid: { value: new THREE.Color() }, cLight: { value: new THREE.Color() }, cFoam: { value: new THREE.Color() }, cLine: { value: new THREE.Color() } });
 const SUN_DIR = new THREE.Vector3(-.5, .65, .55).normalize();
 const rockMat = () => shaderMat(ROCK_VS, ROCK_FS, { cBase: { value: new THREE.Color() }, cLit: { value: new THREE.Color() }, uSun: { value: SUN_DIR } });
 const CURL = (() => {                                // a breaking wave in profile (heading +x), its hollow left open
@@ -4865,8 +4877,8 @@ function buildRowDress(s, g) {
     F.birds.push({ m: b, wl: L, wr: Rw, y, sp: RR(2.5, 5) * (R() < .5 ? -1 : 1), ph: RR(0, 6), bob: RR(.2, .6) }); return b; };
   const streak = (c, op, y0, y1, z0, z1, w, sp) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, .035), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: op, depthWrite: false, fog: false }));
     put(m, RR(0, WX), RR(y0, y1), RR(z0, z1)); F.drift.push({ m, vx: sp * RR(.7, 1.3), vy: 0, span: 70 }); return m; };
-  const shafts = (c, n, top) => { const mS = new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: .12, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, side: THREE.DoubleSide });
-    for (const sl of W.scatter(Math.round(n * (WX + 12) / WX), 6, 6, 2701 + n)) inSlot(sl, x => { const w = RR(1.2, 2.6), h = top + 2, m = new THREE.Mesh(new THREE.PlaneGeometry(w, h).translate(0, -h / 2, 0), mS); m.rotation.z = RR(.18, .32); put(m, x, top, RR(-6, -2)); }); };
+  const shafts = (c, n, top) => { const mS = softBeam(new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: .12, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, side: THREE.DoubleSide }));
+    for (const sl of W.scatter(Math.round(n * (WX + 12) / WX), 6, 6, 2701 + n)) inSlot(sl, x => { const w = RR(1.2, 2.6), h = top + 2, m = new THREE.Mesh(new THREE.PlaneGeometry(w * beamW, h).translate(0, -h / 2, 0), mS); m.rotation.z = RR(.18, .32); put(m, x, top, RR(-6, -2)); }); };
 
   if (r === "D") {
     const k = D.kind;
@@ -5015,6 +5027,9 @@ const climbLedges = cu => { const g = groundAt(cu.x) ?? GROUND; return [[-150, 1
 const DEEP_LOOK = { 0: ["#a39d93", "#6e9c48"], 1: ["#d0623e", "#33364a"], 2: ["#4a5468", "#ffd21f"], 3: ["#f0a868", "#c97a40"], 4: ["#b8452c", "#7a2a1c"], 5: ["#4a4f86", "#7a7fc0"], 6: ["#e88ab4", "#fff0f6"], 7: ["#8e8e8e", "#565656"], 8: ["#8a6a4a", "#5a4430"], 10: ["#d98a7a", "#7d98cc"], 11: ["#e8b48a", "#5a62b8"], 12: ["#c49a44", "#e8c46a"] , 13: ["#2e5a7a", "#2bc4c8"] };
 const dropRoom = s => !!STAGES[s] && STAGES[s].below !== undefined;   // its gaps drop into the room below (rather than into the sea, a vat, a pool)
 let SHAFT_TEX = null;
+const softBeamTex = (() => { let t = null; return () => t || (t = tex(64, 128, (g, w, h) => {   // a beam of light with soft edges, fading toward its foot (hard-edged ones looked like panes of glass standing in the room; ?flatback: as they were)
+  const d = g.createImageData(w, h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const u = Math.sin((x + .5) / w * Math.PI), v = y / (h - 1), k = 255 * u * u * (3 - 2 * u) * Math.min(1, v * 8) * Math.pow(1 - v, .7), i = (y * w + x) * 4; d.data[i] = d.data[i + 1] = d.data[i + 2] = k; d.data[i + 3] = 255; } g.putImageData(d, 0, 0); })); })();
+const softBeam = m => { if (DEEP_BACK) { m.map = softBeamTex(); m.opacity *= 2.2; } return m; }, beamW = DEEP_BACK ? 1.8 : 1;   // (beamW: that much wider, its edges fading out)
 function dropShaft(par, a, b, ty, z0, z1, floor, col) {   // a way down: a shaft from the ground (ty) down into the dark, between z0 and z1 (open at the front and the top)
   if (!SHAFT_TEX) SHAFT_TEX = tex(4, 128, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, "#ffffff"); gr.addColorStop(.45, "#4a4a4a"); gr.addColorStop(.8, "#000000"); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
   const xa = X(Math.max(a, -900)), xb = X(Math.min(b, WORLD + 900)), w = Math.max(.2, xb - xa - .04), h = Math.max(1, ty - floor);
@@ -5165,7 +5180,8 @@ function buildRestCamp(s) {                       // a campfire on a ring of sto
   const flag = new THREE.Mesh(new THREE.PlaneGeometry(.62, .36), new THREE.MeshBasicMaterial({ color: "#ffd203", side: THREE.DoubleSide })); flag.position.set(-.68, 1.5, -.1); g.add(flag);
   const fl = (c, s, op) => { const m = new THREE.Mesh(new THREE.ConeGeometry(.17 * s, .62 * s, 7), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: op, depthWrite: false, blending: THREE.AdditiveBlending })); m.position.y = .2 + .31 * s; g.add(m); return m; };
   const flames = [fl("#ff7a1a", 1.25, .85), fl("#ffc23a", .95, .9), fl("#fff1b0", .55, .95)];
-  const glow = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 3.4), new THREE.MeshBasicMaterial({ map: haloTex(), color: "#ffb35c", transparent: true, opacity: .55, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })); glow.position.set(0, .55, .05); g.add(glow);
+  const glow = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 3.4), new THREE.MeshBasicMaterial({ map: haloTex(), color: "#ffb35c", transparent: true, opacity: .55, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })); glow.position.set(0, .55, .05); glow.userData.bgOut = true; g.add(glow);   // (bgOut: never in the depth, bgKeep: a bright square stood round the fire)
+ 
   return { g, x, flames, glow, flag, healed: false, chairs, sitT: 0 };
 }
 const CHAIR_AT = [[108, 0, -.45], [-104, .1, .45], [-188, -.3, .3]];   // [px from the fire, depth (3D), turn]: yours on its right, the two partners' on its left
@@ -5192,7 +5208,7 @@ function syncRest() {                             // the fire flickering; sit do
     if (k >= 0 && p.onGround && !C.hinted) { C.hinted = true; tutPop(`PRESS ${tutTag("atk")} TO SIT DOWN AND REST`, 3.5); }   // (once a stop: sitting is a press now, seatTry)
     return; }
   const mc = C.chairs[C.mine ?? 0]; p.x = mc.x; p.z = approach(p.z || 0, mc.dz, dt * 6); C.sitT += dt;   // (back into it as you sit)
-  if (C.healed || C.sitT < .8) return;   // (a moment sat, then the rest does its work, the once: this check had been inside the comment above, so it healed every frame you sat, the hearts and the sound on and on. The user, 2026-10-28)
+  burRest(C); if (C.healed || C.sitT < .8) return;   // (a moment sat, then the rest does its work, the once: this check had been inside the comment above, so it healed every frame you sat, the hearts and the sound on and on. The user, 2026-10-28)
   C.healed = true; const was = p.hp; p.hp = maxHp(); updateHearts(true); partnerList().forEach(P => { if ((P.q.php ?? PARTNER_HP) < PARTNER_HP) { P.q.php = PARTNER_HP; P.q.heartT = 2.2; } }); healFx(p, 1); SFX.heal(true); popText(C.x, (groundAt(C.x) ?? GROUND) - 150, p.hp > was ? "ALL HEALED!" : "A GOOD REST");   // (your partners too: the user, 2026-10-26)
 }
 const CAMP_SPOT = { pal: [-52, .35], pal2: [-20, .6], ej: [48, -.35], ally: [-248, -.45], crew0: [-290, -.15], crew1: [170, -.85], ally1: [214, -.55], ally2: [-330, -.72] };   // where each one sits with no chair to have: [px from the fire, depth (3D)], clear of the chairs (crew0 / crew1 / ally2 had been on them: the user, 2026-10-28, sat in a chair a buddy was at)
@@ -5413,7 +5429,7 @@ function wavesSet(P, g, s, rng, R) {
     if (P.x0 !== undefined && P.x0 < 0) [-2.8, 2.6].forEach(zz => put(rk(1.6, cy - gy, 1.4, .35), X(60), (gy + cy) / 2, zz));   // (the way in, from the scaffold outside)
     if (P.x1 !== undefined) put(rk(X(WORLD + 300) - X(P.x1), cy - gy + 2, 9, .4), (X(P.x1) + X(WORLD + 300)) / 2, (gy + cy) / 2, -.5);   // (its far end)
     if (P.shafts) { const sm = tex(4, 128, (c, w2, h2) => { const gr = c.createLinearGradient(0, 0, 0, h2); gr.addColorStop(0, "rgba(255,255,255,.95)"); gr.addColorStop(1, "rgba(255,255,255,0)"); c.fillStyle = gr; c.fillRect(0, 0, w2, h2); });
-      [600, 1050, 1500, 2050].forEach((x, i) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(R(.9, 1.6), 8), new THREE.MeshBasicMaterial({ map: sm, color: "#fff6d2", transparent: true, opacity: .42, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+      [600, 1050, 1500, 2050].forEach((x, i) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(R(.9, 1.6) * beamW, 8), new THREE.MeshBasicMaterial({ map: DEEP_BACK ? softBeamTex() : sm, color: "#fff6d2", transparent: true, opacity: .42, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
         m.rotation.z = -.32 + i * .05; put(m, X(x), cy - 3.6, -1.6 + i * .3); }); }
     return true;
   }
@@ -5718,11 +5734,16 @@ function woodsBgSet(P, g, s, rng, R) {
     bgMerge(g, G, .02); return true;
   }
   if (k === "bgLand") {                              // a stretch of land (BA3's past the bridge, BA4's last of it, BA5-BA6's high ground; behind BB5-BB6 the same land's face, floor to its top): earth, turf, strata, rocks; roots under a ragged end
-    const C = ["#7a5236", "#5e3f29", "#6c9c44", "#5a8a3a", "#4a3426"], G = new Map(C.map(c => [c, []])), GF = new Map(C.map(c => [c, []])), ZS = .45, put = (c, q, z = -9) => (P.fg && z > ZS ? GF : G).get(c).push(q);   // (fg: its front, from ZS out, drawn in front of everyone: BA3's, so the team going down its ladder are covered by the floor, not seen sinking through it. The user, 2026-11-05)
+    const dr = rngF(4100 + Math.round(P.x0)), C = ["#7a5236", "#5e3f29", "#6c9c44", "#5a8a3a", "#4a3426", "#477a38"], G = new Map(C.map(c => [c, []])), GF = new Map(C.map(c => [c, []])), ZS = .45, put = (c, q, z = -9) => (P.fg && z > ZS ? GF : G).get(c).push(q);   // (fg: its front, from ZS out, drawn in front of everyone: BA3's, so the team going down its ladder are covered by the floor, not seen sinking through it. The user, 2026-11-05)
     const xa = X(P.x0), xb = X(P.x1), yt = Y(P.top), yb = Y(P.bot), z0 = P.z0 ?? -8, z1 = P.z1 ?? 2.6, rg = P.ragged || 0, zm = P.fg ? ZS : z1;
     put(C[0], bgBox(xa, xb, yb, yt - .12, z0, zm)); put(C[2], bgBox(xa - .05, xb + .05, yt - .32, yt, z0 - .05, P.fg ? zm : z1 + .08));
     if (P.fg) { put(C[0], bgBox(xa, xb, yb, yt - .12, zm, z1), 1); put(C[2], bgBox(xa - .05, xb + .05, yt - .32, yt, zm, z1 + .08), 1); }
-    for (let y = yt - .9; y > yb + .3; y -= R(.7, 1.4)) put(C[1], bgBox(xa, xb, y - R(.05, .12), y, z1, z1 + .04), z1);   // (strata on its face)
+    for (let y = yt - .9; y > yb + .3; y -= R(.7, 1.4)) { const h = R(.05, .12); if (!DEEP_BACK) put(C[1], bgBox(xa, xb, y - h, y, z1, z1 + .04), z1); else for (let x = xa; x < xb;) { const w = 1.6 + dr() * 4, e = Math.min(xb, x + w), y2 = y + (dr() - .5) * .5; if (dr() < .62 && e - x > .4) put(C[1], bgBlob((x + e) / 2, y2, z1, (e - x) / 2, h + .06 + dr() * .12, .09), z1); x = e + dr() * 1.6; } }   // (strata on its face; broken up and bent since 2026-12-24: ruled right across, it looked like boards on a house)
+    if (DEEP_BACK) { const H = yt - yb, lv = [C[2], C[3], C[5]];   // (and green grown over it: a curtain hanging from its lip, long here and short there, moss lower down, so it's a bank in a forest and not a bare brown wall)
+      const back = z1 < 0, yf = yb + 1.5, step = CLAY_LITE ? .85 : .6;   // (back: behind the path, the whole face in sight: longer curtains, and a thicket along its foot)
+      const leaf = (x, y, z, a, len, w, out) => { const q = new THREE.OctahedronGeometry(1, 0), p = q.attributes.position; for (let i = 0; i < p.count; i++) { const u = p.getY(i); p.setXYZ(i, p.getX(i) * w, u > .5 ? len : u < -.5 ? 0 : len * .42, p.getZ(i) * .09); } put(lv[Math.floor(dr() * 3)], q.rotateX(out).rotateZ(a).translate(x, y, z), z1); };   // (one pointed leaf, folded down its middle: a: its lean from straight up; round lumps looked like boulders)
+      for (let x = xa + .2; x < xb - .2; x += step) { const q = .5 + .5 * Math.sin(x * .42 + Math.sin(x * .17) * 2.2), len = .3 + H * (back ? .62 : .24) * q * q * (.6 + dr() * .4); for (let d = 0; d < len; d += .42 + dr() * .2) { const s = 1 - .35 * d / Math.max(1.5, len); [-1, 1].forEach(sd => leaf(x + (dr() - .5) * .3, yt - .1 - d, z1 + (back ? .22 : .05), Math.PI + sd * (.25 + dr() * .6), s * (.75 + dr() * .4) * (back ? 1.35 : 1), s * (.2 + dr() * .1) * (back ? 1.5 : 1), .15 + dr() * .25)); } }
+      if (back) for (let x = xa + .5; x < xb - .5; x += 1.5 + dr() * 2.6) { const n = CLAY_LITE ? 7 : 11, s = .7 + dr() * .9; for (let k = 0; k < n; k++) { const a = ((k + .5) / n - .5) * 2.5 + (dr() - .5) * .2; leaf(x + a * .12, yf - .15, z1 + .1 + dr() * .1, a, s * (1.5 - Math.abs(a) * .3) * (.8 + dr() * .35), s * (.2 + dr() * .08), .1 + dr() * .3); } } }
     for (let i = 0, n = Math.round((xb - xa) * (yt - yb) * .06); i < n; i++) put(rng() < .5 ? C[1] : C[0], bgBlob(R(xa, xb), R(yb, yt - .6), z1 + R(-.15, .1), R(.25, .55), R(.2, .45), R(.2, .4)), z1);
     for (let i = 0, n = Math.round((xb - xa) * 1.1); i < n; i++) { const c = rng() < .5 ? C[2] : C[3], r = R(.05, .09), h = R(.25, .5), x = R(xa, xb), z = R(z0 + .3, z1 - .1); put(c, new THREE.ConeGeometry(r, h, 4).translate(x, yt + .15, z), z); }   // (grass)
     if (rg) { const ex = rg > 0 ? xb : xa;
@@ -6038,10 +6059,13 @@ function buildSet(s) {
         if (r < .4) tropMalanga(g, M, x, gy, z, rng, R(1, 1.6)); else if (r < .7) tropGroundFern(g, M, x, gy, z, rng, R(.9, 1.5)); else if (r < .85) tropHeliconia(g, M, x, gy, z, rng, R(1, 1.4)); else tropTreeFern(g, M, x, gy, z - 2, rng, { h: R(4, 6) }); }
       for (let i = 0; i < 18; i++) { const x = R(-2, W0 + 2); if (groundAt(x / S) === null) continue; tropGroundFern(g, M, x, gy, R(2.2, 3.6), rng, R(.7, 1.1)); } }
     if (P.k === "pond") {                           // water in the room's gaps (the forest's D2: the user drew it blue): its surface down in the pit, lily pads, reeds at its banks
-      const wy = Y(WATER) + .1, mW = new THREE.MeshBasicMaterial({ color: "#3f9fb0", transparent: true, opacity: .9 }), mL = toon("#5c9a3c"), mR = toon("#6f8f3a");
+      const wy = Y(WATER) + .1, mW = new THREE.MeshBasicMaterial({ color: "#3f9fb0", transparent: !DEEP_BACK, opacity: DEEP_BACK ? 1 : .9 }), mL = toon("#5c9a3c"), mR = toon("#6f8f3a");
       for (const [a, b] of GAPS) { const xa = X(Math.max(a, -400)), xb = X(Math.min(b, WORLD + 400)), w = xb - xa;
         g.add(at(new THREE.Mesh(new THREE.PlaneGeometry(w + .1, 7.2).rotateX(-Math.PI / 2), mW), (xa + xb) / 2, wy, .1));
         g.add(at(new THREE.Mesh(new THREE.PlaneGeometry(w + .1, .12).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#d8f4f0" })), (xa + xb) / 2, wy + .01, 3.62));
+        if (DEEP_BACK) { const pg = new THREE.PlaneGeometry(w + .1, 12, 1, 6), col = new Float32Array(pg.attributes.position.count * 3), c0 = new THREE.Color("#58b4c6"), c1 = new THREE.Color("#23627c"), cc = new THREE.Color();   // (its depth, seen from the side, darker the deeper: it had only a surface, and the sky under it passed for water)
+          for (let i = 0; i < pg.attributes.position.count; i++) { cc.copy(c0).lerp(c1, clamp((6 - pg.attributes.position.getY(i)) / 7, 0, 1)); col.set([cc.r, cc.g, cc.b], i * 3); } pg.setAttribute("color", new THREE.BufferAttribute(col, 3));
+          g.add(at(new THREE.Mesh(pg, new THREE.MeshBasicMaterial({ vertexColors: true })), (xa + xb) / 2, wy - 6, 3.6)); }
         for (let i = 0; i < w * .6; i++) { const pad = mk(new THREE.CircleGeometry(R(.25, .5), 9, .3, TAU - .6).rotateX(-Math.PI / 2), null, { mat: mL, ol: .01 }); pad.rotation.y = R(0, TAU); at(pad, R(xa + .3, xb - .3), wy + .02, R(-3, 3.2)); g.add(pad); }
         [xa, xb].forEach(ex => { for (let i = 0; i < 9; i++) { const h = R(.8, 1.8), r = mk(new THREE.CylinderGeometry(.03, .04, h, 4), null, { mat: mR, ol: .01 }); r.rotation.z = R(-.15, .15); at(r, ex + R(-.35, .35), wy + h / 2, R(-3, 3.4)); g.add(r); } }); } }
     if (P.k === "pool") {                           // the cove's water, to the left: the surface over the sand, and its front just in front of you (in it to your waist)
@@ -6096,8 +6120,8 @@ function buildSet(s) {
       for (let i = 0; i < 16; i++) { const x = R(0, W0); tropLiana(g, M, x, gx(x) + 9.4, R(-6, -1), R(1.2, 3.6), rng); } }
     if (P.k === "sun") {                            // the sun in (the forest's B7, up high): light down through the gap the leaning tree makes in the canopy
       const gy = Y(GROUND), x0 = X(P.x0), x1 = X(P.x1);   // (the floor just green, as the rest: the user, 2026-10-25 "the yellow was meant to be greener ... it can be sunny since it's higher")
-      const sh = new THREE.MeshBasicMaterial({ color: "#fff1a6", transparent: true, opacity: .16, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, side: THREE.DoubleSide });
-      for (let i = 0; i < 3; i++) { const w = R(3, 5), m = new THREE.Mesh(new THREE.PlaneGeometry(w, 16), sh); m.rotation.z = -.22; at(m, x0 + (x1 - x0) * (.25 + i * .25) + 1.6, gy + 7.6, -2.2 - i * .6); g.add(m); } }
+      const sh = softBeam(new THREE.MeshBasicMaterial({ color: "#fff1a6", transparent: true, opacity: .16, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, side: THREE.DoubleSide }));
+      for (let i = 0; i < 3; i++) { const w = R(3, 5), m = new THREE.Mesh(new THREE.PlaneGeometry(w * beamW, 16), sh); m.rotation.z = -.22; at(m, x0 + (x1 - x0) * (.25 + i * .25) + 1.6, gy + 7.6, -2.2 - i * .6); g.add(m); } }
     if (P.k === "mountain") {                       // a whole wall of mountain at the room's left end (the forest's A1), the rocks Camila can break set in its foot like a blocked doorway: nothing to be seen behind it
       const gy = Y(GROUND), xa = X(P.x0), xb = X(P.x1), mR = toon("#7d766c"), mR2 = toon("#625c53"), mR3 = toon("#8f877b"), mMoss = toon("#5f9c3e"), H = 22, door = 4.6;   // (door: a way through for her, rock over it: a tunnel's mouth, not a gap the height of the screen)
       const F = new THREE.Group(); scene.add(F); F.name = "fg"; fg.push(F);   // (its face in front of the path drawn over everyone: through the doorway you go INSIDE the rock, not past the outside of it. The user, 2026-10-25)
@@ -7224,6 +7248,10 @@ function voiceInit() {
   const bytes = b64 => { const s = atob(b64), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u.buffer; };
   Promise.all(Object.keys(A).map(k => Promise.all(A[k].map(b => ac.decodeAudioData(bytes(b)))).then(bufs => { vox.bank[k] = bufs; }))).then(() => { vox.state = "ready"; }).catch(() => { vox.state = "failed"; });
 }
+function sisVoice(id, kind) {                         // the other girl's: her own voice, a little softer, never cutting yours off
+  const k = { atk: "attack", sp: "attack", hurt: "hurt", rest: "ko" }[kind], L = k && vox.bank[id + "_" + k]; if (!L || !L.length || !live()) return;
+  const src = ac.createBufferSource(), g = ac.createGain(); src.buffer = L[Math.floor(Math.random() * L.length)]; g.gain.value = (VOICE_VOL[k] || .1) * .6; src.connect(g); g.connect(sfxBus); src.start(ac.currentTime);
+}
 function voice(kind, chance = 1) {                    // the player's own voice: "attack" | "hurt" | "jump" | "heal" | "ko"
   if (!live() || !rig || Math.random() > chance) return; if (vox.state === "idle") voiceInit();
   const who = rig.kind === "cat" ? "cat" : VOICE_OF[rig.id]; const L = who && vox.bank[who + "_" + kind]; if (!L || !L.length) return;
@@ -7472,6 +7500,7 @@ const BV_LEVEL = { burr: [.65, 2.27], stilt: [1.22, .75], coil: [1.17, 2.99], el
   tic: [1, 1.6], tac: [1, 1.6], pk: [1.1, 1.8], veji: [1.3, 2.2], estrella: [.9, 1.6], pincho: [.9, 1.4], caracol: [1.2, 1.6], mordi: [1, 1.8] };   // (2026-10-31's three: by ear too)   // (2026-10-30's five: set by ear, not yet measured)
 const buddyLast = {};                                 // (when each last spoke: no chatter on top of chatter)
 function buddySay(id, kind, k = 1) {                  // one of its sounds (its own, or a crew's or a pair's); k: louder or softer
+  if (GIRLS.A[id]) return sisVoice(id, kind);
   const V0 = BUDDY_VOX[id]; if (!V0 || !ac || !noiseBuf) return; const LV = BV_LEVEL[id] || [1, 1], V = { ...V0, vol: V0.vol * LV[0] };
   const t = bvT(), last = buddyLast[id] ?? -9; if (kind !== "sp" && kind !== "rest" && t - last < (kind === "atk" ? 1.4 : .5)) return; buddyLast[id] = t;
   const many = (V.crew || [1]).map((m, i) => ({ ...V, f: V.f * m, vol: V.vol * (V.crew ? (i ? .42 : .58) : 1) })), d0 = i => i * .11;   // (a crew all talking at once: each quieter)
@@ -7617,8 +7646,8 @@ function lvlMove(dx, dy) {                           // (the next pick that way,
 }
 function hintHtml() {                                // the controls along the bottom: the keys, or the pad's buttons
   const atk = rig && rig.kind === "cat" ? "CARDS · TAP AGAIN" : "ATTACK · TAP AGAIN";
-  if (!padUse) return "<b>← →</b>MOVE · HOLD TO SPEED UP <b>↓↓</b>DROP <b>↑ A</b>JUMP ×2 · HOLD STILL: BIG JUMP <b>B</b>" + atk + " · HOLD TO CHARGE <b>△</b>YOUR SHOT, ANY WAY HELD · HOLD: BIGGER (FULL: IT STEAMS A WHILE) <b>□</b>THE LINE: WHO GOES FIRST (OUT FRONT, A BUDDY STARTS THE FIGHT) · HOLD: YOU FIRST AGAIN <b>L</b>BLOCK: YOUR BLOCKER IN FRONT · HELD, B A △ OR □: A TEAM MOVE (TAP OR HOLD) · FIVE HITS BREAK IT <b>R</b>SPLIT UP: THE TEAM ON THEIR OWN, ONE TO A BADDY · AGAIN: BACK TO YOU · HELD AGAIN: BACK, AND A GROUP HUG, A HEART EACH (ONCE A ROOM) · WITH ← →: THAT WAY · WITH ↑ THEY JUMP · THEN <b>△</b>STILL YOUR SHOT <b>□</b>WHISTLE: BOTH ON ONE BADDY AT A TIME · AGAIN: ONE TO A BADDY · HOLD: CHEER THEM ON (ONCE A ROOM) <b>L</b>JUST YOUR BLOCK <b>↑</b>LADDERS <b>↑+B</b>UP ATTACK <b>L2</b>ITEMS <b>❚❚</b>PAUSE";
-  return padText("<b>← →</b>MOVE · HOLD TO SPEED UP · THE STICK PART WAY OVER: A WALK <b>↓↓</b>DROP <b>{j}</b>JUMP ×2 · HOLD STILL: BIG JUMP <b>{a}</b>" + atk + " · HOLD TO CHARGE <b>{p2}</b>YOUR SHOT, ANY WAY HELD · HOLD: BIGGER (FULL: IT STEAMS A WHILE) <b>{tkl}</b>THE LINE: WHO GOES FIRST (OUT FRONT, A BUDDY STARTS THE FIGHT) · HOLD: YOU FIRST AGAIN <b>{blk}</b>BLOCK: YOUR BLOCKER IN FRONT · HELD, {a} {j} {p2} OR {tkl}: A TEAM MOVE (TAP OR HOLD) · FIVE HITS BREAK IT <b>{ch}</b>SPLIT UP: THE TEAM ON THEIR OWN, ONE TO A BADDY · AGAIN: BACK TO YOU · HELD AGAIN: BACK, AND A GROUP HUG, A HEART EACH (ONCE A ROOM) · WITH ← →: THAT WAY · WITH ↑ THEY JUMP · THEN <b>{p2}</b>STILL YOUR SHOT <b>{tkl}</b>WHISTLE: BOTH ON ONE BADDY AT A TIME · AGAIN: ONE TO A BADDY · HOLD: CHEER THEM ON (ONCE A ROOM) <b>{blk}</b>JUST YOUR BLOCK <b>↑</b>LADDERS <b>↑+{a}</b>UP ATTACK <b>{it}</b>ITEMS <b>{st}</b>PAUSE");
+  if (!padUse) return "<b>← →</b>MOVE · HOLD TO SPEED UP <b>↓↓</b>DROP <b>↑ A</b>JUMP ×2 · HOLD STILL: BIG JUMP <b>B</b>" + atk + " · HOLD TO CHARGE <b>△</b>YOUR SHOT, ANY WAY HELD · HOLD: BIGGER (FULL: IT STEAMS A WHILE) <b>□</b>THE LINE: WHO GOES FIRST (OUT FRONT, A BUDDY STARTS THE FIGHT) · HOLD: " + (burOn() ? "YOU FIRST AGAIN, OR THE TWO OF YOU TOGETHER" : girlsOn() ? "SWITCH GIRLS" : "YOU FIRST AGAIN") + " <b>L</b>BLOCK: " + (burOn() ? "YOU SHIELD THE TEAM" : "YOUR BLOCKER IN FRONT") + " · HELD, B A △ OR □: A TEAM MOVE (TAP OR HOLD) · FIVE HITS BREAK IT <b>R</b>SPLIT UP: THE TEAM ON THEIR OWN, ONE TO A BADDY · AGAIN: BACK TO YOU · HELD AGAIN: BACK, AND A GROUP HUG, A HEART EACH (ONCE A ROOM) · WITH ← →: THAT WAY · WITH ↑ THEY JUMP · THEN <b>△</b>STILL YOUR SHOT <b>□</b>WHISTLE: BOTH ON ONE BADDY AT A TIME · AGAIN: ONE TO A BADDY · HOLD: CHEER THEM ON (ONCE A ROOM) <b>L</b>JUST YOUR BLOCK <b>↑</b>LADDERS <b>↑+B</b>UP ATTACK <b>L2</b>ITEMS <b>❚❚</b>PAUSE";
+  return padText("<b>← →</b>MOVE · HOLD TO SPEED UP · THE STICK PART WAY OVER: A WALK <b>↓↓</b>DROP <b>{j}</b>JUMP ×2 · HOLD STILL: BIG JUMP <b>{a}</b>" + atk + " · HOLD TO CHARGE <b>{p2}</b>YOUR SHOT, ANY WAY HELD · HOLD: BIGGER (FULL: IT STEAMS A WHILE) <b>{tkl}</b>THE LINE: WHO GOES FIRST (OUT FRONT, A BUDDY STARTS THE FIGHT) · HOLD: " + (burOn() ? "YOU FIRST AGAIN, OR THE TWO OF YOU TOGETHER" : girlsOn() ? "SWITCH GIRLS" : "YOU FIRST AGAIN") + " <b>{blk}</b>BLOCK: " + (burOn() ? "YOU SHIELD THE TEAM" : "YOUR BLOCKER IN FRONT") + " · HELD, {a} {j} {p2} OR {tkl}: A TEAM MOVE (TAP OR HOLD) · FIVE HITS BREAK IT <b>{ch}</b>SPLIT UP: THE TEAM ON THEIR OWN, ONE TO A BADDY · AGAIN: BACK TO YOU · HELD AGAIN: BACK, AND A GROUP HUG, A HEART EACH (ONCE A ROOM) · WITH ← →: THAT WAY · WITH ↑ THEY JUMP · THEN <b>{p2}</b>STILL YOUR SHOT <b>{tkl}</b>WHISTLE: BOTH ON ONE BADDY AT A TIME · AGAIN: ONE TO A BADDY · HOLD: CHEER THEM ON (ONCE A ROOM) <b>{blk}</b>JUST YOUR BLOCK <b>↑</b>LADDERS <b>↑+{a}</b>UP ATTACK <b>{it}</b>ITEMS <b>{st}</b>PAUSE");
 }
 function pollPad() {
   const gp = navigator.getGamepads ? [...navigator.getGamepads()].find(Boolean) : null;
@@ -8671,7 +8700,7 @@ function clayWorldDress(s) {                         // (screenBuild: the woods'
   level.sky = sky; level.skyFor = claySkyTex; level.objs.push(sky);
   const el = st.elev ?? 1, dr = st.drop || 0, bgY = (el >= 2 ? -14 : (1 - el) * ROW_RISE * S) - dr * S, FB = STITCH.has(world) ? -(SEAM_T - 6 + dr) * S : -12;
   const [near, far, fill] = BerryClayRoom.dress(THREE, { toon, mergeVertices, mergeGeometries, layer: CLAY_CAST, lod: CLAY_LITE ? CLAYL.lod : 1, wx: (() => { const m = String(st.cell || "").match(/(-?\d+)$/); return m ? +m[1] * X(WORLD) : 0; })(),   // (wx: where the room lies in the world, its column: rooms side by side meet in one piece)
-    W: X(WORLD), seed: s, bgY, FB, fy: -dr * S, tops: !!(st.bgRow && st.drop && st.open && (st.gaps || []).length), row: String(st.cell || st.bgRow || "")[0],   // (tops: up in the trees over the drop, BB2, as farForest has it)
+    W: X(WORLD), seed: s, deep: DEEP_BACK, bgY, FB, fy: -dr * S, tops: !!(st.bgRow && st.drop && st.open && (st.gaps || []).length), row: String(st.cell || st.bgRow || "")[0],   // (tops: up in the trees over the drop, BB2, as farForest has it)
     top: x => { const g = groundAt(clamp(x / S, 0, WORLD)); return g == null ? null : Y(g); }, gaps: GAPS.map(([a, b]) => [X(a), X(b)]), steps: stepXs().map(X),
     plats: PLATFORMS.filter(p => !(p.kind === "bridge" || p.kind === "camTop" || p.kind === "hole" || p.crumble !== undefined || BG_KINDS.has(p.kind))).map(p => ({ xa: X(p.x), xb: X(p.x + p.w), top: Y(p.y), kind: p.kind })),
     ceils: CEILS.filter(c => !c[3]).map(([a, b, y]) => ({ xa: X(a), xb: X(b), y: Y(y) })), ends: (st.set || []).filter(clayEnd).map(P => ({ side: P.side, door: !!P.door, hole: P.hole ? { y: Y(P.hole.y), top: Y(P.hole.y - P.hole.h) } : null })), kit: levelKit(), kits: levelKits(), plants: levelKits() && levelKits().plants,
@@ -8781,12 +8810,12 @@ function dbgTeamCycle(d) {
 function dbgDrop(P) { if (P.kind === "ally") allyLeave(null, P.a); else if (P.kind === "pet") catLeave(null, P.t); else ejEnd(); }
 function dbgTeamAdd(q) {
   const p = player; if (!p || mode !== "play" || !dbgTeam) return;
-  if (q === "dph") { [...allies].forEach(a => allyLeave(null, a)); [tamed2, tamed].forEach(t => { if (t) catLeave(null, t); }); if (ejPal()) ejEnd(); SFX.tick(); toast("THE TEAM'S HOME (DEBUG)", 1600); dbgTeamShow(pauseSel); return; }
+  if (q === "dph") { allies.filter(a => !a.A.sis).forEach(a => allyLeave(null, a)); [tamed2, tamed].forEach(t => { if (t) catLeave(null, t); }); if (ejPal()) ejEnd(); SFX.tick(); toast("THE TEAM'S HOME (DEBUG)", 1600); dbgTeamShow(pauseSel); return; }
   const sort = q === "dpb" ? "ally" : q === "dpe" ? "ej" : "pet", A = sort === "ally" ? ALLIES[dbgTeam.b] : null, pk = sort === "pet" ? dbgPetAt(q) : null;
   if (A && allyWith(A)) return toast(A.name + " IS WITH YOU ALREADY", 1600);
   if (pk && [tamed, tamed2].some(t => t && t.w === pk[1] && petSp(t) === pk[0])) return toast("THAT ONE'S WITH YOU ALREADY", 1600);
   if (sort === "ej" && ej) return toast(ejPal() ? "EVIL JUNE IS WITH YOU ALREADY" : "EVIL JUNE IS BUSY FIGHTING YOU", 1600);
-  if (sort !== "pet" && teamCount() >= TEAM_MAX) { const L = partnerList(); dbgDrop(L.find(P => P.kind === sort) || L[0]); }   // (room made: the same sort first)
+  if (sort !== "pet" && teamCount() >= TEAM_MAX) { const L = partnerList().filter(P => !(P.a && P.a.A.sis)); dbgDrop(L.find(P => P.kind === sort) || L[0]); }   // (room made: the same sort first)
   if (sort === "pet" && tamed) catLeave(null, tamed);   // (the pet's one place full: a pet's the third since 2026-11-03, not one of the two)
   const x = clamp(p.x - p.face * 110, 40, WORLD - 40); let nm;
   if (A) { const r = allyRig(A), a = allyJoin(A, r, makeState(x, r), true); allyPlace(x, p.y, p.face, a); nm = A.name; }
@@ -8944,10 +8973,11 @@ function teamNow() {                                 // you first, then who's wi
   partnerList().forEach(P => { const q = P.q, hp = q.php ?? PARTNER_HP;
     if (P.kind === "pet") { const t = P.t, D = petDef(petSp(t), t.w) || {}, isp = SP_INFO[petSp(t)];
       L.push({ name: D.name || petNoun(petSp(t)), r: t.r, st: q, hp, max: PARTNER_HP, role: "WILD " + petNoun(petSp(t)) + (D.coat ? " · " + D.coat.replace(/ CAT$/, "") : "") + (WORLDS[t.w] ? " · FROM " + WORLDS[t.w].name : ""), sp: isp }); }
+    else if (P.kind === "ally" && P.a.A.sis) L.push({ name: P.a.A.name, r: P.a.r, st: q, hp, max: PARTNER_HP, role: burOn() ? (BUR.hands ? "WORN OUT · YOU HAVE HER HAND TILL YOU REST" : BUR.solo ? "RESTING WITH THE BURDEN · CHARGE " + tutKey("atk") + " TO CALL HER IN" : "ALWAYS WITH YOU · HOLD " + tutKey("blk") + ", PRESS " + tutKey("b1") + ": THROW HER, AND PLAY AS HER") : "ALWAYS WITH YOU · " + (blkRank(P.a) ? "BLOCKING" : "ATTACKING") + ": WHAT YOUR BUDDY DOESN'T · HOLD " + tutKey("sq") + " TO PLAY AS HER" });
     else if (P.kind === "ally") { const A = P.a.A;
       L.push({ name: A.name, r: P.a.r, st: q, hp, max: PARTNER_HP, role: "BERRY BUDDY" + (WORLDS[A.w] ? " · FROM " + WORLDS[A.w].name : ""), say: A.hi, sp: SP_INFO[A.id] }); }
     else if (P.kind === "ej") L.push({ name: "EVIL JUNE", r: ej.r, st: q, hp, max: PARTNER_HP, role: "ON YOUR SIDE NOW" }); });
-  L.slice(1, 4).forEach((T, i) => { T.role += " · " + partBtnName(i) + (i ? " TO SEND THEM IN, HOLD IT TO KEEP THEM AT IT" : " TO BLOCK: IN FRONT OF YOU ALL"); });
+  L.slice(1, 4).forEach((T, i) => { if (!i && burOn()) return; T.role += " · " + partBtnName(i) + (i ? " TO SEND THEM IN, HOLD IT TO KEEP THEM AT IT" : " TO BLOCK: IN FRONT OF YOU ALL"); });
   if (pal && tamed) { const t = tamed, D = petDef(petSp(t), t.w) || {}; L.push({ name: D.name || petNoun(petSp(t)), r: t.r, st: pal, hp: PARTNER_HP, max: PARTNER_HP, role: "YOUR PET · WITH YOU, NOW AND THEN DIGS SOMETHING UP FOR YOU", sp: SP_INFO[petSp(t)] }); }   // (the pet: besides the two)   // (the defender on the block button, the attacker on the other: 2026-11-01)   // (each partner's button, 2026-10-31)
   return L;
 }
@@ -9127,6 +9157,7 @@ function selectBack() { SFX.tick(); showMainMenu(); showDev(); }   // (out of th
 function levelGo(w, kind, a, hero) {
   for (const k in upFree) delete upFree[k]; upPrev = 0; upOverride = freedOverride = null;   // (each level from 0% uprising: the pause menu's DEBUG, UPRISING, picks a milestone; it was the DEVELOPER menu's UPRISING PREVIEW, which carried into every level after)
   rideAbort(); closeMenus(); story = null; tamed = tamed2 = null; hideCatRigs(); alliesOff(); teamFresh = true; closeLvl(); if (paused) closePause(); SFX.confirm(); freeSeen.clear(); freeSeen.add(w);   // (teamFresh: the world's two, 2026-11-01) (a run of its own: the worlds it rides into)
+  burClear();
   { const r = hero && roster.find(q => q.id === hero); if (r) { if (rig && rig !== r && rig.root) rig.root.visible = rig.shadow.visible = false; rig = r; sel = roster.indexOf(r); } }   // (who the level select asked for)
   if (kind === "arena") return startShowdown(w);
   if (!(mode === "play" || mode === "world" || mode === "opp")) { rig = roster[sel]; if (rig.kind === "cat") KIT.paintCards(cards, rig.spec); }   // (from the character screen: whoever's highlighted)
@@ -9422,7 +9453,7 @@ const spawnRoom = () => { const c = story && story.check, e = story && story.ent
 function writeSave() {
   if (pro || (rideS && rideS.road) || (STAGES[stage] && STAGES[stage].quick)) return;   // (not in the middle of the prologue: the file starts in the woods; nor on the road between worlds; nor in a test room)
   if (!story || !story.char) return; const all = loadSaves();   // (not till you've said who you are)
-  all[story.slot] = { v: 1, layout: LAYOUT, seen: Object.fromEntries(Object.entries(mapSeen).map(([w, s]) => [w, [...s]])), char: story.char, armed: !!story.armed, t: Math.round(story.t), w: world, s: spawnRoom(), uprise: story.uprise || {}, bt: story.bt || null, rests: story.rests || {}, tot: story.tot || {}, paths: story.paths || [], hubs: story.hubs || {}, hideouts: story.hideouts || {}, freed: story.freed || {}, beat: story.beat || null, beat0: story.beat0 || 0, lastDoor: story.lastDoor || {}, keys: story.keys || {}, glos: story.glos || 0, bag: story.bag || null, got: story.got || [], cats: story.cats || [], dogs: story.dogs || [], axos: story.axos || [], axo2s: story.axo2s || [], maps: story.maps || [], itemTip: !!story.itemTip, tut: story.tut || [], tale: !!story.tale, vo: story.vo || [], cards: story.cards || [], gear: story.gear || null, phones: story.phones || null, tapes: story.tapes || [], cons: !!story.cons, ngp: !!story.ngp, ngUp: story.ngUp || {}, carts: story.carts || [], bgears: story.bgears || null, bgpow: story.bgpow || null, marks: story.marks || null, phonesRep: !!story.phonesRep, cat: tamed ? tamed.w : null, pet: tamed ? petSp(tamed) : null, cat2: tamed2 ? tamed2.w : null, pet2: tamed2 ? petSp(tamed2) : null, ally: allies[0] ? allies[0].A.w : null, allyId: allies[0] ? allies[0].A.id : null, allies: allies.map(a => a.A.id), where: WORLDS[world].name, visited: [...story.visited], duo: story.duo || [], at: Date.now() };
+  all[story.slot] = { v: 1, layout: LAYOUT, seen: Object.fromEntries(Object.entries(mapSeen).map(([w, s]) => [w, [...s]])), char: story.char, armed: !!story.armed, t: Math.round(story.t), w: world, s: spawnRoom(), uprise: story.uprise || {}, bt: story.bt || null, rests: story.rests || {}, tot: story.tot || {}, paths: story.paths || [], hubs: story.hubs || {}, hideouts: story.hideouts || {}, freed: story.freed || {}, beat: story.beat || null, beat0: story.beat0 || 0, lastDoor: story.lastDoor || {}, keys: story.keys || {}, glos: story.glos || 0, bag: story.bag || null, got: story.got || [], cats: story.cats || [], dogs: story.dogs || [], axos: story.axos || [], axo2s: story.axo2s || [], maps: story.maps || [], itemTip: !!story.itemTip, tut: story.tut || [], tale: !!story.tale, vo: story.vo || [], cards: story.cards || [], gear: story.gear || null, phones: story.phones || null, tapes: story.tapes || [], cons: !!story.cons, ngp: !!story.ngp, ngUp: story.ngUp || {}, carts: story.carts || [], bgears: story.bgears || null, bgpow: story.bgpow || null, marks: story.marks || null, phonesRep: !!story.phonesRep, cat: tamed ? tamed.w : null, pet: tamed ? petSp(tamed) : null, cat2: tamed2 ? tamed2.w : null, pet2: tamed2 ? petSp(tamed2) : null, ally: allies[0] ? allies[0].A.w : null, allyId: allies[0] ? allies[0].A.id : null, allies: allies.filter(a => !a.A.sis).map(a => a.A.id), where: WORLDS[world].name, visited: [...story.visited], duo: story.duo || [], at: Date.now() };
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(all)); } catch { }
 }
 const hm = t => { t = Math.floor(t || 0); return Math.floor(t / 3600) + "H " + String(Math.floor(t / 60) % 60).padStart(2, "0") + "M"; };   // time played, in hours and minutes (the user, 2026-10-20)
@@ -9832,7 +9863,7 @@ function storyBegin(slot) { tamed = tamed2 = null; alliesOff(); mapSeen = {}; st
 function storyRun(w, s, fresh) {                     // into a story run (a new game, a loaded one, or a trip from the world map) at world w's room s
   if (vo) voEnd(); voQ = [];                         // (a voice-over from the last run stops; the ones waiting go too, to come up again when they're met again. Left waiting, nothing played them: the 25% one never came, the user 2026-10-25)
   const id = story.char || "camila", i = roster.findIndex(r => r.id === id); if (i < 0) { toast("CAN'T FIND " + String(id).toUpperCase()); return; }
-  if (transit) return; if (paused) closePause(); sel = i; rig = w === 9 && !story.armed ? bareRig(id) : roster[i];   // (on the beach, till the bep's given them their weapons: bare fists)
+  if (transit) return; if (paused) closePause(); burClear(); sel = i; rig = w === 9 && !story.armed ? bareRig(id) : roster[i];   // (on the beach, till the bep's given them their weapons: bare fists)
   swapUnderFade(() => {
     closeMenus(); endIntro(); endCameo(); clearTrap(); if (stronghold) stronghold = null; cine = null; clearStage(); bepEv = null; clearGifts();
     beachOpening = fresh && w === 9 && s === 0; level.s = -2;
@@ -9842,7 +9873,7 @@ function storyRun(w, s, fresh) {                     // into a story run (a new 
     roster.forEach(r => { if (r !== rig) r.root.visible = r.shadow.visible = false; });
     if (fresh && w === 9 && s === 0) startOpening();   // (a new game: Camila and Rose on the beach, and Glos coming down)
     else if (w === 9 && story.char && !story.armed) kidPartner();       // (the other one, alongside you on the beach; not in the tutorial: armed, a team of buddies)
-    story.visited.add(w); if (w !== 9 && !teamCount() && allyBring === null) teamFresh = true; writeSave();   // (no one along, a new game or an old save: the world's two)
+    story.visited.add(w); if (w !== 9 && !(teamCount() - (girlsOn() ? 1 : 0)) && allyBring === null) teamFresh = true; writeSave();   // (no one along, a new game or an old save: the world's two)
     if (hideNext) { hideNext = false; if (STAGES[stage].bep) enterHideout(); }   // (from the map: straight on in)
   }, WORLDS[w].name);
 }
@@ -10864,8 +10895,8 @@ function rideSkip() { const P = rideS; if (!P || !["in", "drive"].includes(P.ph)
 const rideMe = () => (story && story.char) || (rig && GEAR_HEROES.includes(rig.id) ? rig.id : "camila");   // (free play: whoever the level select sent, else Camila)
 function rideSeats(oth0) {                           // who's in La Guagua and where (the user, 2026-10-26): with a buddy, the buddy drives; on your own, Camila drives. The pets ride in the bed
   const me = rideMe(), other = me === "rose" ? "camila" : "rose", R = [], mine = { st: player, r: rig };
-  const oR = roster.find(q => q.id === other), oth = oth0 || (oR ? { st: makeState(0, oR), r: oR } : null), girl = id => id === me ? mine : oth;
-  const people = []; allies.forEach(a => [a, ...(a.crew || [])].forEach(m => people.push({ st: m.st, r: m.r })));
+  const oR = roster.find(q => q.id === other), sis = sisOf(), oth = sis ? { st: sis.st, r: sis.r } : oth0 || (oR ? { st: makeState(0, oR), r: oR } : null), girl = id => id === me ? mine : oth;
+  const people = []; allies.filter(a => !a.A.sis).forEach(a => [a, ...(a.crew || [])].forEach(m => people.push({ st: m.st, r: m.r })));
   const seat = (c, o) => { if (c) R.push({ ...c, ...o }); }, CAB = { look: true, sit: 1 }, SPOT = { back: CAB, rear: CAB, camila: { sit: 1, rest: 1 }, rose: { hold: true }, bed0: { sit: 1 }, bed1: { sit: 1 } };
   const shuffle = L => { for (let i = L.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [L[i], L[j]] = [L[j], L[i]]; } return L; };
   // a fresh mix every time (the user, 2026-10-26: "randomize everyone's positions each time ... if they didnt finish with a partner, camila drives, but rose can be either in
@@ -11142,7 +11173,7 @@ const RIDE_EV = {
       const [kA, kB] = E.kids; Object.assign(kA, { x: E.goalL + 70, z: 0, y: GROUND, vy: 0 }); Object.assign(kB, { x: E.goalR - 70, z: 0, y: GROUND, vy: 0 });
       E.side = { [me]: 1 };                          // (you and your kid at the right-hand goal; the other one and hers at the left)
       E.cpu = [{ s: kA, d: 1, kid: true, keep: true }, { s: kB, d: -1, kid: true, keep: true }, ...(E.oth ? [{ s: E.oth.st, d: -1, kid: false }] : [])];
-      E.watch = [...palsAll(), ...allyStates()]; E.watch.forEach((s, i) => Object.assign(s, { x: R.busX / S - 120 + i * 70, y: GROUND, z: -1.1, vx: 0, sit: 1, face: 1 }));   // (your partners watch from the side of the road)
+      E.watch = [...palsAll(), ...allyStates()].filter(s => !E.oth || s !== E.oth.st); E.watch.forEach((s, i) => Object.assign(s, { x: R.busX / S - 120 + i * 70, y: GROUND, z: -1.1, vx: 0, sit: 1, face: 1 }));   // (your partners watch from the side of the road)
       popText(cx, GROUND - 160, "FIRST GOAL WINS!");
     },
     tick(P, R, E, dt) {
@@ -11184,7 +11215,7 @@ const RIDE_EV = {
       return false;
     },
     out(P, R, E) {
-      R.bus.position.x = R.busX - 10; const cx = R.cx / S + 60, row = [player, ...(E.oth ? [E.oth.st] : []), ...palsAll(), ...allyStates()];
+      R.bus.position.x = R.busX - 10; const cx = R.cx / S + 60, row = [...new Set([player, ...(E.oth ? [E.oth.st] : []), ...palsAll(), ...allyStates()])];
       row.forEach((s, i) => Object.assign(s, { x: cx + (i - (row.length - 1) / 2) * 64 + (i % 2 ? 10 : -6), y: GROUND, z: -1.75 + (i % 2) * .25, vx: 0, sit: 1, face: 1, yaw: Math.PI / 2 }));
       E.row = row; E.cine = true; E.camA = { x: R.cx + 1.6, y: 2.8, z: 10, tx: R.cx + 1.6, ty: 3.1, tz: -30 }; E.camB = { x: R.cx + 1.1, y: 3.9, z: 12.5, tx: R.cx + 1.1, ty: 4.1, tz: -40 }; proCam = { ...E.camA };
       E.hid = R.slots.filter(q => (q.row === "mid" || q.row === "curb") && q.g && q.g.visible && Math.abs(q.x - R.cx) < 15); E.hid.forEach(q => { q.g.visible = false; });   // (nothing in the way of it)
@@ -12672,6 +12703,7 @@ function updateIntro(dt) {
     if (c.phase === "fall") { s.vy = Math.min(s.vy + GRAV * 1.15 * dt, 1100); s.y += s.vy * dt;
       if (s.y >= GROUND) { s.y = GROUND; s.vy = 0; s.onGround = true; s.sq = -.38; s.sqv = 0; dust(s.x, s.y, 8); SFX.land(); c.phase = "land"; c.t = 0; } }
     else if (c.phase === "land" && c.t > .6) { c.phase = "wave"; c.t = 0; s.wave = 1; SFX.tick(); }
+    else if (c.phase === "wave" && c.t > 1.25 && girlsOn()) { c.phase = "gone"; s.wave = 0; if (!sisOf()) sisJoin(c.r, s); }   // (she stays, ROSE AND CAMILA, ALWAYS)
     else if (c.phase === "wave" && c.t > 1.25) { c.phase = "run"; c.t = 0; s.wave = 0; s.face = 1; }   // (Camila's voice-over that was here, told at her desk now: deskIntro)
     else if (c.phase === "run") { s.vx = approach(s.vx, 560, 2400 * dt); s.x += s.vx * dt; s.sprint = true;
       if (s.x > WORLD + 140) { c.phase = "gone"; c.r.root.visible = c.r.shadow.visible = false; } }
@@ -12864,7 +12896,7 @@ let cameoWorlds = new Set();
 let cameo = null;
 const walkable = (a, b) => { const lo = Math.min(a, b), hi = Math.max(a, b); for (let x = lo; x <= hi; x += 16) if (groundAt(x) === null) return false; return true; };   // solid ground all the way from a to b (no gaps)
 function maybeCameo(force) {
-  if (cameo || ej || intro || cine || hideout || STAGES[stage].peace || STAGES[stage].deep || entrySide !== "left" || (!force && (cameoWorlds.has(world) || Math.random() >= CAMEO_P))) return false;   // (only walking in from the left: the partner runs in from there)
+  if (girlsOn() || cameo || ej || intro || cine || hideout || STAGES[stage].peace || STAGES[stage].deep || entrySide !== "left" || (!force && (cameoWorlds.has(world) || Math.random() >= CAMEO_P))) return false;   // (only walking in from the left: the partner runs in from there)
   const ids = KIDS.filter(id => !isMe(id)), id = ids[Math.floor(Math.random() * ids.length)], r = roster.find(q => q.id === id); if (!r) return false;
   const ok = b => !b.dead && !b.gone && !b.sad && !b.sleep && !b.under && !b.flee && !b.plat && b.onGround && !b.r.segs && !["float", "breach"].includes(b.T.move) && b.x > 250 && b.x < 1350;
   const tgt = baddies.filter(ok).sort((a, c) => a.x - c.x)[0]; if (!tgt) return false;          // the nearest one ahead of you…
@@ -13412,6 +13444,7 @@ function musicRestart() {                            // (the user, 2026-10-17: a
   const S = window.BerryScore; syncMusic(0); if (S && S.restart) S.restart(); try { orig.currentTime = 0; } catch (e) { }
 }
 function resetTrial() {
+  burReset();
   const ko = !!(player && player.dead), petHp = [pal, pal2].map(q => q ? q.php ?? PARTNER_HP : PARTNER_HP);   // (knocked out: your partners don't start over full as you do, each loses a heart: the user, 2026-10-26)
   if (duo) { duo.forEach(d => hideFoe(d.D)); duo = null; bossIn = false; }   // (knocked out by Noro and Doir: the room starts over)
   endCameo(); if (ej && ej.phase !== "partner") ejEnd(); exitOpen = false; transit = false; $("exitCue").classList.add("hidden"); $("fade").classList.remove("on");   // (knocked out by Evil June: she's gone)
@@ -13629,10 +13662,10 @@ function updatePlayer(dt) {
     if (p.blkDownT === time && !bk && time - (p.turnT ?? -9) < .15 && (p.faceWas > 0 ? held.left : held.right)) { p.face = p.faceWas; bk = true; p.backDownT = p.turnT; p.backWas = true; }   // (back pressed a moment before block had turned you round: facing on again, and the step back)
     const bkEdge = bk && !p.backWas; if (bkEdge) p.backDownT = time; p.backWas = bk; p.dodgeCd = Math.max(0, (p.dodgeCd || 0) - dt);
     const both = bk && held.block && (bkEdge || (p.blkDownT === time && time - (p.backDownT ?? -9) < .15));   // (holding block, back pressed; or block pressed just after back)
-    if (both && control && p.onGround && !p.dodge && !(p.dodgeCd > 0) && p.atkT < 0 && !p.combo && !p.tackle && !p.tkCharge && !p.tackleLock && !p.climb && !p.swim && !deepIn(p)) startDodge(p);
+    if (both && !BUR.hands && control && p.onGround && !p.dodge && !(p.dodgeCd > 0) && p.atkT < 0 && !p.combo && !p.tackle && !p.tkCharge && !p.tackleLock && !p.climb && !p.swim && !deepIn(p)) startDodge(p);
     { const fw = p.face > 0 ? held.right : held.left, fwEdge = fw && !p.fwWas; p.fwWas = fw;   // (the monk along: block and forward, the team roll, 2026-11-02 · off since 2026-11-03 late: "remove any button inputs paired with block for now" ... "except for backflip or step back")
       if (fwEdge) p.fwDownT = time; const go = (fwEdge && held.block) || (fw && p.blkDownT === time && time - (p.fwDownT ?? -9) < .15);   // (holding block, forward pressed; or block pressed just after forward)
-      if (go && !teamM && control && p.onGround && !p.dodge && !(p.dodgeCd > 0) && p.atkT < 0 && !p.combo && !p.tackle && !p.tkCharge && !p.tackleLock && !p.climb && !p.swim && !deepIn(p)) startRoll(p); }   // (back on, for everyone, 2026-11-08: the user, "what happened to the rolling forward? ... holding L and pressing forward was supposed to have the characters slide forward around an enemy")
+      if (go && !teamM && !BUR.hands && control && p.onGround && !p.dodge && !(p.dodgeCd > 0) && p.atkT < 0 && !p.combo && !p.tackle && !p.tkCharge && !p.tackleLock && !p.climb && !p.swim && !deepIn(p)) startRoll(p); }   // (back on, for everyone, 2026-11-08: the user, "what happened to the rolling forward? ... holding L and pressing forward was supposed to have the characters slide forward around an enemy")
     // (forward with the guard up was a slide, yours or the defender's: gone, 2026-11-01. Back only)
   }
   // sprint: two quick taps the same way, then keep holding
@@ -13641,13 +13674,13 @@ function updatePlayer(dt) {
   const ru = clamp(((p.runT || 0) - .35) / 1.5, 0, 1); p.runK = 1 + .5 * ru * ru * (3 - 2 * ru); p.sprint = p.runK > 1.3;   // up to half again as fast (the old sprint), gradually
   // charge: hold attack and it builds in three stages (CHARGE_STEP apart); let go for that many hits of the charged combo
   if (p.block || p.bcm || p.bcGo) { if (p.chargeT > 0) { p.chargeT = 0; p.chargeLv = 0; if (p === player) { aura.show = 0; aura.burst = 0; } } }      // a block (or a block combo) drops a charge: its glow off at once, and letting go fires nothing (it waited till 2026-11-05, the user: "if a player was charging their solo attack but then block, dont show the charge symbol, cancel it")
-  else if (held.atk && !p.duoNo && (control || p.landLockT > 0) && !p.combo && !(p.blockHold > 0) && !p.bubbleLock && !p.tackle && !p.tackleLock && !(nrgOut(p) && !teamChargeOK(p))) {   // (not while the guard's opening out to the bubble; a landing's recovery holds it, never lets it go: the user, 2026-11-02 "jumping for some reason makes the characters stop charging")
+  else if (held.atk && !BUR.hands && !p.duoNo && (control || p.landLockT > 0) && !p.combo && !(p.blockHold > 0) && !p.bubbleLock && !p.tackle && !p.tackleLock && !(nrgOut(p) && !teamChargeOK(p))) {   // (not while the guard's opening out to the bubble; a landing's recovery holds it, never lets it go: the user, 2026-11-02 "jumping for some reason makes the characters stop charging")
     p.chargeT = (p.chargeT || 0) + dt;
     const k = p.chargeT / CHARGE_STEP, lv = k >= 3 ? 3 : k >= 2 ? 2 : k >= 1 ? 1 : 0;
     if (lv > (p.chargeLv || 0)) { p.chargeLv = lv; chargeUp(p, lv); if (teamChargeOK(p) && lv >= 2 && partnerList()[lv - 2]) SFX.jump(); }
   } else if (p.chargeT > 0) {
     const lv = p.chargeLv || 0; p.chargeT = 0; p.chargeLv = 0;
-    if (lv >= 1 && control) { if (nrgOut(p) && !(teamChargeOK(p) && lv >= 3)) heroNo(p, "TOO TIRED"); else startCombo(p, lv); }   // (worn out: only the team charge's throw)
+    if (lv >= 1 && control) { if (nrgOut(p) && !(teamChargeOK(p) && lv >= 3)) heroNo(p, "TOO TIRED"); else if (!burPull(p)) startCombo(p, lv); }   // (worn out: only the team charge's throw)
   }
   if (atkBuf > 0 && control && nrgOut(p) && p.atkT < 0 && !p.combo) { atkBuf = 0; if (!teamChargeOK(p)) heroNo(p, "TOO TIRED"); }   // (no energy left: no blows; at full size, holding it still winds up the team charge)
   const SET = cat ? null : atkSet(p) || (p === player && KIT.giantSet(p)) || setOf(p.rig.spec);   // (a grown weapon: that size's moves)
@@ -13658,6 +13691,7 @@ function updatePlayer(dt) {
   const upAtk = atkBuf > 0 && !sw && (upPend >= 0 || held.up) && !p.upUsed;   // ↑ and attack together (either one first), or attack with ↑ held down: the rising hit (once till you land again)
   if (upPend >= 0 && !upAtk && time - upPend >= UPW) { upPend = -1; if (!p.climb && !p.auto && !upFollow(p)) jumpBuf = feelBuf(); }   // ↑ on its own: a jump (a beat late, in case attack was coming; not the ↑ of an up + attack after a launch: that's the crouch and jump up to it)
   const upFresh = () => { const f = p.onGround || time - (p.jumpT ?? -9) < .14; if (f) { jumpBuf = 0; p.coyote = 0; p.jcharging = false; p.jcharge = 0; } return f; };   // (↑ is a jump key too: pressed with attack, the hit's own lift takes the jump's place)
+  burSwing(p, control);                     // (hand in hand: the one blow each)
   if (cat) {                              // on the ground the cards swim out in front (tap again: they swirl); in the air, card spin then card dive
     if (atkBuf > 0 && control && !p.combo && !p.block && !p.upHop && !brakeHold(p)) {
       if (p.atkT < 0 && !sw && (p.floatB || (!p.onGround && held.down)) && KIT.CAT_DOWN) { atkBuf = 0; p.floatB = false; p.bigJ = 0; startCatMove(p, KIT.CAT_DOWN); }   // floating in the bubble: straight down
@@ -13721,7 +13755,7 @@ function updatePlayer(dt) {
   p.crouch = control && p.onGround && held.down && !attacking && !p.block && !p.tackle;
   const mx = p.crouch || (p.block && p.onGround) || p.tpose > 0 || p.tired > 0 || p.upHop || p.bcm || p.bcGo || p.shot || p.shotF || p.duoM || (p === player && sqBusy(p)) ? 0 : ax;   // crouching, blocking, opening out to the bubble, puffed out, or into the jump up after a launch: no walking
   const wet = deepIn(p), wasDive = p.dive; p.dive = !!wet;          // under the deep's water (world 13): swimming
-  const mv = p.rig.spec.move, maxV = (p.crawl ? CRAWL_V : attacking ? (cat ? 140 : 100) : p.tkCharge ? 135 : p.tcLv ? 110 : walkCap || 300 * (p.runK || 1)) * mv.speed * (wet ? .78 : 1) * (1 - NRG.slow * (p.weary || 0));   // (the team charge: a walk, the team with her)   // (crawling: slow)   // (charging the tackle: a slow walk)   // gathering speed the longer you hold it
+  const mv = p.rig.spec.move, maxV = (p.crawl ? CRAWL_V : attacking ? (cat ? 140 : 100) : p.tkCharge ? 135 : p.tcLv ? 110 : walkCap || 300 * (p.runK || 1)) * mv.speed * (wet ? .78 : 1) * burPace() * (1 - NRG.slow * (p.weary || 0));   // (the team charge: a walk, the team with her)   // (crawling: slow)   // (charging the tackle: a slow walk)   // gathering speed the longer you hold it
   const MOV = feelMove(), rate = wet ? (mx && control ? 820 : 420) : mx && control ? (p.onGround ? 2600 * MOV.groundAccel : 1700 * MOV.airControl) : p.hurtT > 0 && p.onGround ? 9000 : (p.onGround ? 2400 * MOV.groundStop : 500 * MOV.airControl), rRate = roamRate(p, mx, control, attacking, wet, dt);   // (rRate: ROAM's wind-up and stop)   // (MOVEMENT's multipliers: 1, the game's own)   // (in the water: slow to get going, slow to stop)
   const target = control ? mx * maxV : p.hurtT > 0 && p.onGround ? 0 : p.vx;   // knocked back: once you're down again you stop, no sliding on
   brakeCheck(p, dt, mx, attacking, control, wet);
@@ -14328,12 +14362,13 @@ const bcBusy = p => !!(p.bcm || p.bcGo || partnerList().some(P => P.q && P.q.bc)
 const bcLaunchOnly = p => !p.bcm && !p.bcGo && partnerList().every(P => !P.q || !P.q.bc || !!P.q.bc.launch || P.q.bc.k === "base");   // (only a launched one up: the launch's second step can go)
 function bcTeam(tired) {                              // who's in on it: the blocker (in front of you), the attacker (behind); near you and free (tired: a worn-out one too, for the toss and the launch, 2026-11-08)
   const p = player, ok = P => P && P.q && (tired || !P.q.worn) && !P.q.post && !P.q.tcFly && !P.q.tcOn && !P.q.fleap && !P.q.dzap && !P.q.roll && !(P.q.bcStun > 0) && !P.q.homeW && Math.abs(P.q.x - p.x) < BC.near && Math.abs(P.q.y - p.y) < 160;
-  const L = partnerList().filter(ok), D0 = partDefender(), D = (D0 && L.find(P => P.q === D0.q)) || null, A = L.find(P => P !== D && !P.q.worn) || L.find(P => P !== D) || null;   // (partnerList's are new each time: matched by who they are) · (one who can fight first)
+  const L = partnerList().filter(P => ok(P) && !burAway(P)), D0 = partGuard(), D = (D0 && L.find(P => P.q === D0.q)) || null, A = L.find(P => P !== D && !P.q.worn) || L.find(P => P !== D) || null;   // (partnerList's are new each time: matched by who they are) · (one who can fight first)
   return { D, A };
 }
 function bcInput(p, dt, control) {                    // (updatePlayer, after the guard and its line) block held, a press of one of the four
   const now = {}; for (const [k, f] of BC_KEYS) now[k] = !!f(); const was = p.bcWas || {}; p.bcWas = now;
   if (held.block && !teamM && !p.bcm && (p.block || p.bcGo)) for (const [k] of BC_KEYS) if (now[k] && !was[k]) { p.bcQ = { k, at: time }; break; }   // (a press with the guard up or a move going, kept till it can go (not mid-blow: that ○ is the blow's): one that came while the last move was still going was lost, with no sound, the user 2026-11-09 "sometimes when you're holding block, it'll not let you do the other commands, idk if it's because you just did one")
+  if (held.block && !teamM && !p.bcm && !p.block && !p.bcGo && (p.atkT >= 0 || p.combo) && now.tri && !was.tri && burThrow()) p.bcQ = { k: "tri", at: time };   // (your sister's throw, pressed mid-blow: it goes as soon as the blow's done)
   if (!held.block || teamM || p.dead || (p.bcQ && time - p.bcQ.at > BC.queue)) p.bcQ = null;   // (let go of block, or kept too long: dropped)
   if (p.bcGo) { bcGoTick(p, dt); if (p.bcGo && p.bcGo.k === "out" && p.bcQ && p.bcQ.k === "cir") { p.bcQ = null; bcPoke(p, bcTeam()); } return; }   // (you out from behind the shield: ○ again sends your attacker too)
   const M = p.bcm;
@@ -14355,9 +14390,9 @@ function camTopY() {                                   // the highest the camera
   const t0 = Y(player.y) + 3.4; let t = t0; for (const P of partnerList()) { const q = P.q, B = q && q.bc; if (!q || q.onGround || !B || !(B.k === "toss" || B.launch)) continue; t = Math.max(t, Y(q.y) + ((q.rig && q.rig.heightPx) || 80) * S + 1.1); }
   return Math.min(t, t0 + 1.6);   // (up after a buddy no more than 64 px past your own: you stay on the screen)
 }
-const bcNoTeam = () => !partnerList().some(P => P.q && !P.q.worn);   // (nobody fresh beside you: no L moves at all, the user 2026-11-08: "you shouldnt be able to do any of the L moves when both your teammates are worn out. so you shouldnt be able like now to just jump really high by yourself")
+const bcNoTeam = () => !!BUR.hands || !partnerList().some(P => P.q && !P.q.worn && !burAway(P));   // (nobody fresh beside you: no L moves at all, the user 2026-11-08: "you shouldnt be able to do any of the L moves when both your teammates are worn out. so you shouldnt be able like now to just jump really high by yourself")
 function bcPress(p, k) {                              // a press with the guard up: winding up from here (let go before BC.tap, it's the tap's)
-  const T = bcTeam(k === "tri" || k === "x"), dir = defFace(); p.bcm = { k, t: 0, lv: 0, dir, D: T.D, A: T.A, done: 0 }; jumpBuf = 0; atkBuf = 0;   // (△ and ✕: a worn-out one too, thrown or heaved up; held △'s dive is a blow: not it, bcDive)   // (the two buffer resets were swallowed by that comment from 2026-11-08 to 11-09; p.face = dir left out: the dive goes the way you face, 2026-11-09)
+  const T = bcTeam(k === "tri" || k === "x"), dir = defFace(); if (k === "tri") T.A = burThrow() || T.A; p.bcm = { k, t: 0, lv: 0, dir, D: T.D, A: T.A, done: 0 }; jumpBuf = 0; atkBuf = 0;   // (△ and ✕: a worn-out one too, thrown or heaved up; held △'s dive is a blow: not it, bcDive)   // (the two buffer resets were swallowed by that comment from 2026-11-08 to 11-09; p.face = dir left out: the dive goes the way you face, 2026-11-09)
   if (k === "sq") { SFX.huff(); [T.D, T.A].forEach(P => P && bcSet(P, { k: "guard" })); }   // (the bubble's making from the press: the two of them keep the guard up meanwhile)
 }
 function bcCancel(p) { p.bcm = null; partnerList().forEach(P => { const B = P.q && P.q.bc; if (B && (B.k === "chg" || B.k === "guard")) bcFree(P.q); }); }
@@ -14474,7 +14509,7 @@ function bcLaunch(p, M) {                             // (the user, 2026-11-06: 
   if (lv >= 3) popText(p.x, p.y - H - 18, "ALL UP!", 800);
 }
 function launchBooster(p, A, D) {                     // the second step's: your attacker, if it's down again and near (back from what it went off at), else your blocker (the user, 2026-11-06: "if the attacker is in the air, the girl just jumps off the blocker for her jump, or if the buddy has landed, the attacking buddy does it for her")
-  const Dq = D && D.q, D0 = partDefender(), L = [A, ...partnerList().filter(P => P.q && P.q !== Dq && (!D0 || P.q !== D0.q) && (!A || P.q !== A.q))];   // (your attacker, else another one beside you fresh and down: the one you heaved up's still up there)
+  const Dq = D && D.q, D0 = partGuard(), L = [A, ...partnerList().filter(P => P.q && P.q !== Dq && (!D0 || P.q !== D0.q) && (!A || P.q !== A.q))];   // (your attacker, else another one beside you fresh and down: the one you heaved up's still up there)
   const ok = P => { const q = P && P.q; return !!q && !q.worn && !q.bc && q.onGround && !(q.hurtT > 0) && !(q.bcStun > 0) && !q.bubble && !q.tcFly && !q.tcOn && !q.fleap && !q.dzap && !q.roll && !q.homeW && Math.abs(q.x - p.x) < BOOST.far && Math.abs(q.y - p.y) < 90 && !walled(q.x, p.x); };
   return L.find(ok) || (D && boostNear(D.q, p) ? D : null);
 }
@@ -14588,23 +14623,24 @@ const bcSoloOn = (o, s) => (s.bcSolo > time && !!(o && (o.stay || o.pact || o.pc
 function bcTossStep(o, s, B, dt, dir, kin, ph) {        // (bcStep) the toss (2026-11-08, the user: "the buddy over head toss doesn't have a lot of weight to it"): up onto your hands over your head, held there a beat as you sag under it, the heave; a lower, heavier arc, one tumble over and out of it feet first; down hard, a moment crouched, then at them
   const p = player, G = p.bcGo && p.bcGo.k === "toss" && p.bcGo.q === s ? p.bcGo : null;
   if (B.ph === "lift" || B.ph === "held") { kin(); const h = boostHand(p, dir), hy = h.y + ((s.rig && s.rig.heightPx) || 80) * .12;   // (your hands up over your head: it sat on them, balled up)
-    if (B.z0 === undefined) { B.z0 = s.z || 0; B.Tl = clamp(.14 + Math.abs(h.x - s.x) / 1400, TOSS.lift, .4); }   // (from further off, a longer hop up onto them)
+    if (B.z0 === undefined) { B.z0 = s.z || 0; B.sis = !!(o && o.A && o.A.sis && burOn()); B.Tl = clamp(.14 + Math.abs(h.x - s.x) / 1400, TOSS.lift, .4) * (B.sis ? .6 : 1); }   // (from further off, a longer hop up onto them)
     if (B.ph === "lift") { const u = Math.min(1, B.t / B.Tl); s.x = lerp(B.x0, h.x, u); s.y = lerp(B.y0, hy, u) - 60 * 4 * u * (1 - u); s.z = lerp(B.z0, h.z + .02, u); s.ball = .9 * u; s.rot = 0;
       if (u < 1) return true; ph("held"); SFX.huff(); }
     s.x = h.x; s.y = hy; s.z = h.z + .02; s.ball = .9;
-    if (B.t < TOSS.hold && G) return true;
+    if (B.t < TOSS.hold * (B.sis ? .4 : 1) && G) return true;
     bcTossFly(s, B); return true; }   // (the heave; or you hit meanwhile, it goes anyway)
   if (B.ph === "fly") { const u = Math.min(1, B.t / B.T); kin();
     s.x = lerp(B.x0, B.x1, u); s.y = budArc(B.y0, B.y1, B.h, u); s.z = lerp(B.zh, B.z0, Math.min(1, u * 2)); s.rot = dir * TAU * sstep(0, .82, u); s.ball = .9 * (1 - sstep(.72, .94, u)); flungBreak(s, B);   // (its own gravity's arc, budArc · one tumble over, done before it's down, and opened out to land feet first)
     if (u >= 1) bcTossLand(s, B, dir); return true; }
   s.vx = 0; s.vy = 0; s.y = B.y1; s.onGround = true; s.plat = B.plat || null; s.tkDig = Math.max(0, 1 - B.t / TOSS.land);   // ("land": crouched a moment under the jolt)
-  if (B.t < TOSS.land) return true;
+  if (B.t < TOSS.land * (B.sis ? .3 : 1)) return true;
   bcFree(s); bcTossDone(o, s, B, dir); return false;
 }
 function bcTossFly(s, B) {                             // the heave: off your hands on its arc, at its gravity's pace (TOSS.g), so the lower its top the sooner it's down
   const y0 = s.y, A = Math.min(B.ay, y0 - 90), g = GRAV * WEIGHT * TOSS.g;   // (up off your hands at least 90: thrown from up on a log over its ground, it went near flat)
   B.h = Math.max(60, Math.min(y0, B.y1) - A + Math.abs(y0 - B.y1) / 2);   // (budArc's bump for that top)
   B.T = clamp((Math.sqrt(2 * Math.max(1, y0 - A)) + Math.sqrt(2 * Math.max(1, B.y1 - A) / BUD_FALL)) / Math.sqrt(g), .45, 1.1);   // (up to it at g, down from it at g·BUD_FALL)
+  if (B.sis) B.T *= .6;                              // (your sister: you're her the moment she's down, so quicker all through)
   B.ph = "fly"; B.t = 0; B.x0 = s.x; B.y0 = y0; B.zh = s.z || 0;
   hitstop = Math.max(hitstop, .045); shake = Math.max(shake, 1.5); SFX.whoosh(); SFX.toss();   // (a hitch on the heave)
   const p = player, G = p && p.bcGo; if (G && G.k === "toss" && G.q === s) { G.ph = "go"; G.t = 0; p.sq = .16; p.sqv = 0; p.vx = G.dir * 280; }   // (you: up out of the sag, a step on after it)
@@ -14617,6 +14653,7 @@ function bcTossLand(s, B, dir) {                       // down hard: squashed a 
 }
 function bcTossDone(o, s, B, dir) {                    // (bcTossStep, up out of its crouch) on its own over there: at its one and the ones round it, then back to you; nobody there, it stays put a while
   if (s.worn) return;   // (worn out: nothing for it to do there; back to you at its own pace)
+  if (burToss(o, s)) return;   // (the other girl: you're her now, the burdened one resting)
   s.bcSolo = time + STAY.max + .5; const c = { type: "tap", up: false, down: false, fwd: false, air: false, fire: !!B.fire };   // (on its own over there: your guard doesn't call it back, bcSoloOn)
   const P = partnerList().find(Q => Q.q === s), e = bcTgOk(B.foe) ? B.foe : bcFoe(s.x - dir * 80, s.y, dir, 380);
   if (P && e) { focusSend(P, e); s.tagTxt = "ON IT!"; if (o) o.pcmd = c; }   // (at it, and the ones round it, then back to you: the user, 2026-11-05: "whenever characters are separate by an L move, they should focus on fighting and then come back to the player after finishing fighting, as opposed to when the player presses R and splits up the team")
@@ -14898,7 +14935,7 @@ const duoS = { a: false, t: false, at: -9, tt: -9, last: null, cdT: -9 };
 const duoKey = (a, b) => [a, b].sort().join("+"), duoH = q => (q.rig && q.rig.heightPx) || 80;
 const duoCan = p => !!p && mode === "play" && !teamM && !paused && !menuUp && !modalOpen && !cine && !transit && !(intro && intro.lock) && time >= duoS.cdT && p.onGround && !p.dead && !(p.hurtT > 0) && !p.block && !held.block
   && !p.combo && !p.tackle && !p.dodge && !p.bcm && !p.bcGo && !p.climb && !p.swim && !p.dive && !p.zip && !p.crawl && !p.cons && !p.sit && !p.point && !p.duoM && !p.shotF && !(p.shot && p.shot.ph !== "hold") && (p.atkT < 0 || p.atkT < DUO.win + .06);   // (a swing only just begun, or a shot only held: called off for it)
-const duoBuds = p => partnerList().filter(P => { const q = P.q; return P.kind !== "pet" && q && q.rig && q.rig.root.visible && !q.worn && !q.post && !q.fleap && !q.dzap && !q.bc && !q.tcOn && !q.tcFly && !q.pounce && !q.climb && !q.zipR && !q.sitAt && !q.hideAt
+const duoBuds = p => partnerList().filter(P => { const q = P.q; return !BUR.hands && !burAway(P) && P.kind !== "pet" && q && q.rig && q.rig.root.visible && !q.worn && !q.post && !q.fleap && !q.dzap && !q.bc && !q.tcOn && !q.tcFly && !q.pounce && !q.climb && !q.zipR && !q.sitAt && !q.hideAt
   && !(q.hurtT > 0) && !(q.bcStun > 0) && Math.abs(q.x - p.x) < DUO.near && Math.abs(q.y - p.y) < 160; });
 function duoPinTgt(p, dir) {                          // (PINCER) the one in front it goes over: near, on your level, somewhere to come down past it
   let best = null, bd = 1e9; for (const e of partFoesAll()) { const d = (e.x - p.x) * dir; if (e.dead || d <= 0 || d > 420 || Math.abs(e.y - p.y) > 120 || walled(e.x, p.x)) continue;
@@ -15507,7 +15544,162 @@ function catLeave(msg, t = tamed) {                // a pet of yours goes home: 
 // choose which 2 you want to keep and who will go home"): up to two along of pets (cats, dogs), a berry buddy (or a crew of them) and Noro
 let teamAsk = null;                                // the choice up: { L: [{ name, kind, home, keep? }], sel }
 const TEAM_MAX = 2;   // (two again, 2026-11-03: "let's actually go back to 2 buddies only", a pet the third; three on 11-02: a blocker and two attackers, the user: "you'll auto join by an attacker, and a blocker, and the other attacker should be in the next room you go into")                                 // partners along at once, any mix (the user, 2026-10-26: "let's actually keep the max allies to 2, it may be too much because I want them to be more involved"; three for a morning before that)
-const teamCount = () => allies.length + (ejPal() ? 1 : 0);
+const teamCount = () => allies.filter(a => !a.A.sis).length + (ejPal() ? 1 : 0) + (girlsOn() ? 1 : 0);   // (the other girl's place is always hers, girlsOn)
+// ── ROSE AND CAMILA, ALWAYS (the user, 2026-12-24: "im thinking of having camila and rose always be on the team, and just the third member being the one that gets added"): the one you're
+// not playing is one of the two along, in every world, and the other place is a buddy's, the only one that changes. She's an ally like any (allies, A.sis), on the roster's own
+// rig, so every order, team move, ladder and seat a buddy has is hers too. She does whichever job the buddy doesn't (blkRank): a blocker along, she attacks; an attacker, she
+// blocks. Her weapon stays its first size: only yours grows. □ held: you're her, and she's you (sisSwap). ?oldteam: two buddies and one girl, as before
+const GIRLS = { on: !/[?&]oldteam(&|$)/.test(location.search), near: 420, A: {
+  rose: { id: "rose", name: "ROSE", sis: true, hi: "", hit: "slash", reach: 110, col: "#ff8a1e" }, camila: { id: "camila", name: "CAMILA", sis: true, hi: "", hit: "punch", reach: 110, col: "#ffd21f" } } };
+const girlsOn = () => GIRLS.on && !BT && !LV_EDIT && !!rig && KIDS.includes(rig.id);   // (not June, Chase or Tocsin in free play, nor bare fists on the beach: kidPartner's there)
+const sisOf = () => allies.find(a => a.A.sis) || null;
+const sisBlocks = () => ejPal() || allies.some(a => !a.A.sis && !blkRank(a));
+function sisSet(r) {                                 // her blows: the ones she has in your hands, at her weapon's first size
+  const S = setOf(r.spec), A = ATK.on && r.hm && ATK.sets[r.id]; return A ? A.S || (A.S = { ...S, ...A, air: A.air1 }) : S;
+}
+function sisKeep() {                                 // (updateAlly's, every frame) she's with you, whoever you are; gone when it's nobody's turn for her
+  const a = sisOf(), on = girlsOn(), id = on ? otherKid(rig.id) : null, r = on ? roster.find(q => q.id === id) : null;
+  if (a && (!on || a.A.id !== id || a.r !== r)) { allies = allies.filter(q => q !== a); if (a.r !== rig) allyHide(a); }
+  if (sisOf()) { const c = sisOf(); if (!c.away && !cine && !hideout && !opening && c.r !== rig) c.r.root.visible = c.r.shadow.visible = true; return; }
+  if (!r || player.dead || opening || pro || gift || cameo || hideout || transit || (intro && intro.cast.some(c => c.r === r)) || strays.some(q => q.r === r)) return;
+  if (ej && ej.kid) { if (story && !story.armed) return; ejEnd(); }
+  sisJoin(r, makeState(player.x, r)); allyPlace(player.x - (player.face || 1) * 90, player.y, player.face || 1, sisOf());
+}
+const sisJoin = (r, st) => { const a = allyJoin(GIRLS.A[r.id], r, st, true, []); a.waveT = 0; return a; };
+function sisCan(p, a) {                              // both of you free for it (null: yes; "wait": in a moment; else why not)
+  const q = a.st; if (q.worn) return a.A.name + " IS WORN OUT";
+  const deep = p.dive && q.dive;
+  return p.dead || p.hurtT > 0 || (!p.onGround && !deep) || p.combo || p.tackle || p.tackleLock || p.dodge || p.climb || p.zip || p.crawl || p.cons || p.sit || p.grow || p.point || p.press || p.duoM || p.bcm || p.bcGo || p.block || p.tcLv > 0
+    || p.carry || p.sunk || p.ledge || q.tcOn || q.tcFly || q.bc || q.duo || q.twr || q.climbW || q.climb || q.zipR || q.fleap || q.gapHop || transit || cine || hideout ? "wait" : null;
+}
+function sisSwap() {                                 // (?noburden) □ held: she takes over, where she stands if she's by you (else in at your side); true once it's done with, one way or the other
+  const a = sisOf(), p = player; if (!a || !p) return false; const no = sisCan(p, a); if (no === "wait") return false;
+  if (no) { SFX.nope(); popText(p.x, p.y - ((p.rig && p.rig.heightPx) || 92) - 34, no, 1200); return true; }
+  const q = a.st; return sisBe(a, !q.post && (q.onGround || q.dive) && !walled(q.x, p.x) && Math.abs(q.x - p.x) < GIRLS.near && Math.abs(q.y - p.y) < 160 && q.x > 30 && q.x < WORLD - 30);
+}
+function sisBe(a, near) {                            // you're her now, and she's you (near: each where she stands; else the two of you together, at your side)
+  const p = player, q = a.st, r0 = p.rig, r1 = a.r, lost = maxHp(r0) - p.hp, B = BUR.on; if (B) { BUR.lost[r0.id] = Math.max(0, lost); if (r0.id === BUR.who) BUR.pow = p.power || 0; }
+  const at = near ? q : p, x0 = near ? p.x : clamp(p.x - p.face * 70, 30, WORLD - 30), n = makeState(at.x, r1), m = makeState(x0, r0), safe = near ? { x: q.x, y: q.y, plat: q.plat || null } : p.safe;
+  if (p.shot || p.shotF) shotEnd(p); if (p.bubble) { actors.remove(p.bubble.m); p.bubble.m.geometry.dispose(); p.bubble = null; } if (q.bubble) budPop(q);
+  Object.assign(n, { y: at.y, vx: near ? 0 : p.vx, face: p.face, yaw: at.yaw, onGround: at.onGround, plat: at.plat || null, dive: at.dive, hp: Math.max(1, maxHp(r1) - (B ? BUR.lost[r1.id] || 0 : lost)), spare: p.spare, power: B ? burSize(r1.id) : p.power || 0, wsizeV: B ? burSize(r1.id) : p.wsizeV, wKills: B ? 0 : p.wKills || 0,
+    nrg: B ? 1 : p.nrg, fightT: p.fightT, inv: Math.max(p.inv || 0, .5), safeT: Math.max(p.safeT || 0, .5), safe });
+  Object.assign(m, { y: p.y, face: p.face, yaw: p.yaw, onGround: p.onGround, plat: p.plat || null, dive: p.dive, php: q.php ?? PARTNER_HP, pinv: .8, fightT: p.fightT, inRk: q.inRk }); if (B) m.power = m.wsizeV = burSize(r0.id);
+  if (!near && !p.plat && !p.dive) { const g = groundAt(x0); if (g === null || Math.abs(g - p.y) > 26) m.x = p.x; else m.y = g; }
+  rig = r1; sel = roster.indexOf(r1); player = n; if (story && !B) story.char = r1.id; if (tLead === q) tLead = m;
+  Object.assign(a, { A: GIRLS.A[r0.id], r: r0, st: m, pact: null, pcmd: null, pnext: null, stay: null, spOn: false, tgt: null, at: allyRoomKey(), away: false }); allies.forEach(o => { o.pl = n; });
+  [r0, r1].forEach(r => { FLASHSET(r.mats, 0); r.root.visible = r.shadow.visible = true; }); lineK = 0; jumpBuf = atkBuf = 0;
+  $("pname").textContent = rig.name; updateHearts(false); sparks(n.x, n.y - 60, 12); glowGhost(n, GIRLS.A[r1.id].col); SFX.confirm(); voice("jump"); popText(n.x, n.y - (r1.heightPx || 92) - 34, r1.name.toUpperCase() + "!", 900);
+  return true;
+}
+// ── THE BURDEN (the user, 2026-12-24: "I want to introduce the burden system. whoever you select first carries the burden, and then you can change them at rest stops ... whoever carries the
+// burden is the only one whose weapon gets bigger. when they give up the burden it goes back to normal"). ?noburden: the two of them always along, □ held to switch, without it.
+//   · the two of them walk on their own at every size. (At the biggest, the free one carried her for a while, an arm over her shoulders, slower: the user, 2026-12-24 "it looks like they're overlapping, but maybe let's just get rid of this mechanic". Don't bring it back)
+//   · on your own: L+△ throws the free one, and you're her, wherever you like, while the other rests with the weight. A charge let go calls her in to you, lunging. □ held, or back beside her: together
+//     again. (Tied by a spirit rope at first, drawn as a coil, then lightning: the user, 2026-12-24 "let's remove the rope". Don't bring it back)
+//   · hand in hand: the one you're playing out of hearts, the other takes the lead and holds her hand: slower, one blow each, no team moves, till a rest or a healing berry
+//   · whoever carries it blocks for the team: no buddy steps out in front (partGuard)
+// Who carries it: whoever you play, but on your own and hand in hand, where BUR.who says
+const BUR = { on: GIRLS.on && !/[?&]noburden(&|$)/.test(location.search), who: null, pow: 0, lost: {}, solo: null, hands: null, back: false, off: 0, rk: "", hp0: 0, pick: null,
+  from: 480, lunge: 3, weak: .5, hold: .72, air: .8, gap: 40, z: -.2 };   // (from: how far off she comes in from at most, px · lunge: how many blows' worth it hits for · weak: a blow's worth hand in hand · hold, air: your pace hand in hand, and up in a jump · gap, z: her place by you)
+const burOn = () => BUR.on && girlsOn();
+const burFree = () => BUR.on && !!(BUR.solo || BUR.hands || BUR.back) && !!rig && rig.id !== BUR.who;   // (you're the one without it)
+const burAway = P => !!(P && P.a && P.a.A.sis && (BUR.solo || BUR.hands));   // (resting off on her own, or held by the hand: not in on a team move)
+const burSize = id => id === BUR.who ? BUR.pow : 0;
+function burPow(t) { BUR.pow = t; const a = sisOf(); if (a && a.r.id === BUR.who) a.st.power = a.st.wsizeV = t; }
+const burPace = () => !BUR.hands ? 1 : player && !player.onGround ? BUR.air : BUR.hold;   // (hand in hand; up in the air you keep more of it, or she'd fall short of gaps she has to cross)
+const burThrow = () => { const a = burOn() && !BUR.solo && !BUR.hands && sisOf(); return a && !a.st.worn && bcTeam().A && partnerList().find(P => P.a === a && !P.q.post && !P.q.bc && Math.abs(P.q.x - player.x) < BC.near) || null; };   // (L+△: her, before any buddy)
+function burToss(o, s) {                             // she's down from the throw: you're her, the other one rests where she is
+  if (!burOn() || !o || !o.A || !o.A.sis || BUR.solo || BUR.hands || BUR.back || player.dead || transit) return false;
+  const p = player; BUR.who = rig.id; p.bcm = null; p.bcQ = null; bcGoEnd(p); if (!sisBe(o, true)) return false;
+  const m = sisOf().st; BUR.solo = { t: 0, far: Math.abs(m.x - player.x) > 170, ph: "rest" }; player.gmLock = true;   // (gmLock: L let go before her own guard goes up)
+  SFX.jcharge(); if (!btSeen("solo")) { btMark("solo"); tutPop(`SHE RESTS, YOU FIGHT! HOLD ${tutTag("atk")}, LET GO: CALL HER IN · HOLD ${tutTag("sq")}: TOGETHER AGAIN`, 6); } return true;
+}
+function burEnd() { BUR.solo = null; const a = sisOf(); if (a) { a.st.sit = 0; a.st.sitGround = false; } }
+function burHome(near) {                             // together again, whoever carries it in the lead (near: each where she stands; else she's at your side from wherever she was)
+  const a = sisOf(); burEnd(); if (!a || rig.id === BUR.who) return;
+  if (!near) { const p = player, s = a.st, x = clamp(p.x - p.face * 60, 30, WORLD - 30), g = groundAt(x), side = !walled(x, p.x) && (p.plat ? x > p.plat.x + 10 && x < p.plat.x + p.plat.w - 10 : g !== null && Math.abs(g - p.y) < 30);
+    puffs(s.x, s.y - 40, 4, 24, 110); Object.assign(s, { x: side ? x : p.x, y: side && !p.plat && p.onGround ? g : p.y, plat: p.plat || null, onGround: p.onGround, vx: 0, vy: 0 }); puffs(s.x, s.y - 40, 4, 24, 110); }
+  sisBe(a, true); sisOf().at = allyRoomKey();
+}
+function burPull(p) {                                // a charge let go on your own: she comes flying in to you, lunging at whatever's on the way
+  const G = BUR.solo, a = sisOf(); if (!G || !a || G.ph !== "rest") return false; const s = a.st, dir = Math.sign(p.x - s.x) || p.face;
+  if (Math.abs(p.x - s.x) > BUR.from || Math.abs(p.y - s.y) > 300) Object.assign(s, { x: clamp(p.x - dir * BUR.from, 24, WORLD - 24), y: p.y });   // (from far off: in from just off the screen, not the whole room's length)
+  let x1 = clamp(p.x + dir * 64, 40, WORLD - 40); if (groundAt(x1) === null && !p.plat) x1 = p.x; if (p.plat) x1 = clamp(x1, p.plat.x + 14, p.plat.x + p.plat.w - 14);
+  const d = Math.hypot(x1 - s.x, p.y - s.y); Object.assign(G, { ph: "pull", pt: 0, wait: .16, T: clamp(d / 1500, .2, .5), dir, x0: s.x, y0: s.y, x1, y1: p.y, plat: p.plat || null, got: new Set() });
+  p.face = -dir; p.heaveK = 1; p.vx = 0; p.landLockT = G.wait + G.T + .06; p.inv = Math.max(p.inv, G.T + .3); s.sit = 0; s.sitGround = false; SFX.huff(); SFX.release(2); shake = Math.max(shake, 2); return true;
+}
+function burHard(s, k, go) { burBlow = (2 + (s.rig.id === "camila" ? CAMILA_EXTRA : 0)) * WPN_K[clamp(Math.round(s.power || 0), 0, 3)] * BUR.lunge * k; try { go(); } finally { burBlow = 0; } }   // (her lunge: BUR.lunge blows' worth in one, by her own weapon's size, and straight through Glos's roots. It was one plain blow of yours, and the roots took that: the Berry Woods play-through, 2026-12-24)
+function burFall() {                                 // the one you're playing is out of hearts: the other takes the lead, her hand in hers. False: nobody left to, you're knocked out
+  const a = sisOf(); if (!burOn() || !a || BUR.hands || transit || cine || arena && arena.phase !== "fight" || rideS) return false;
+  if (!BUR.solo && !BUR.back) BUR.who = rig.id; const tired = a.st.worn; burEnd(); BUR.back = false; BUR.pick = null;
+  player.x = clamp(player.x, 30, WORLD - 30); const far = Math.hypot(a.st.x - player.x, a.st.y - player.y) > 300 || !a.st.onGround; BUR.hands = { t: 0, swing: -1, n: 0, id: rig.id }; if (tired) BUR.lost[a.r.id] = 99; sisBe(a, !far);
+  const p = player, s = sisOf().st; Object.assign(p, { inv: 1.6, safeT: 1.2, gmLock: true }); Object.assign(s, { worn: false, pinv: 9, bc: null }); BUR.off = s.x - p.x; BUR.rk = allyRoomKey(); BUR.hp0 = p.hp;
+  updateHearts(true); shake = Math.max(shake, 6); hitstop = Math.max(hitstop, .1); popText(p.x, p.y - (p.rig.heightPx || 92) - 34, "HOLD ON TO ME!", 1500);
+  if (!btSeen("hands")) { btMark("hands"); tutPop("ONE OF YOU IS DOWN! REST BY A FIRE OR FIND A HEALING BERRY", 5); } return true;
+}
+function burUp() {                                   // rested: she's on her own feet again, and whoever carries it leads
+  const a = sisOf(), id = BUR.hands && BUR.hands.id; BUR.hands = null; BUR.lost = {}; if (a) Object.assign(a.st, { php: PARTNER_HP, worn: false, pinv: 1, heartT: 2.2, atkT: -1, atkKind: null, link: null, tired: 0 });
+  if (player) player.link = null; if (a && id) healFx(a.st, 2); BUR.back = rig.id !== BUR.who;
+}
+function burReset() {                                // knocked out, or starting over: both up again, as you set out
+  if (!BUR.on) return; const id = BUR.who; if (burFree()) { const r = roster.find(q => q.id === id); if (r) { rig.root.visible = rig.shadow.visible = false; rig = r; sel = roster.indexOf(r); $("pname").textContent = rig.name; } }
+  Object.assign(BUR, { solo: null, hands: null, back: false, lost: {}, pick: null });
+}
+function burClear() { if (BUR.solo) burEnd(); Object.assign(BUR, { who: null, pow: 0, solo: null, hands: null, back: false, lost: {}, pick: null, rk: "" }); }   // (a new game, a loaded one, a level picked: nothing carried over from the last)
+function burRest(C) {                                // sat by a rest stop's fire: the weight put down, and who takes it up from here asked
+  if (!burOn() || !sisOf()) return; const p = player; if (C.sitT < .8) { C.burAsk = false; return; }
+  if (BUR.hands && C.healed) burUp(); if (BUR.hands || C.burAsk) return;
+  if ((burFree() ? BUR.pow : p.power) > 0) { if (burFree()) burPow(0); else { p.power = 0; p.grow = null; } SFX.huff(); }
+  if (C.sitT < 1.9 || menuUp || paused || modalOpen || transit || cine) return; C.burAsk = true;
+  const now = BUR.back ? BUR.who : rig.id, nm = id => id.toUpperCase();
+  rideAsk(yes => { BUR.pick = yes ? now : otherKid(now); toast(nm(BUR.pick) + " CARRIES THE BURDEN", 2200); }, { t: "WHO CARRIES THE BURDEN?", s: "HER WEAPON GROWS, AND SHE BLOCKS FOR THE TEAM", yes: nm(now), no: nm(otherKid(now)), backYes: true });
+}
+function burKeep(dt) {                               // (updateAlly, every frame) what THE BURDEN is up to
+  if (!BUR.on) return; const p = player, a = sisOf(), rk = allyRoomKey();
+  if (!girlsOn()) { if (BUR.solo || BUR.hands || BUR.back) { burEnd(); BUR.hands = null; BUR.back = false; } return; }
+  if (!a || p.dead) { return; }
+  if (BUR.rk !== rk) { BUR.rk = rk; BUR.hp0 = p.hp; if (!BUR.hands) BUR.lost = {}; if (BUR.solo && !transit) { burEnd(); BUR.back = true; } }   // (a new room: full hearts, as ever, and together again; but only a rest puts her back on her feet)
+  if (BUR.hands && p.hp > BUR.hp0) burUp(); BUR.hp0 = p.hp;          // (a healing berry, or anything that gives you hearts back)
+  if (BUR.back && !p.sit && rig.id === BUR.who) BUR.back = false;
+  if (!BUR.solo && !BUR.hands && !p.sit && !transit && !rideS) {
+    if (BUR.pick) { const id = BUR.pick, was = BUR.back ? BUR.who : rig.id; if (rig.id === id || sisCan(p, a) === null) { BUR.pick = null; if (id !== was) BUR.lost = {}; BUR.who = id; BUR.pow = 0; if (rig.id !== id) sisBe(sisOf(), true); BUR.back = false; player.power = 0; const t = wpnTier(); if (t > 0) growWeapon(player, t); if (story) { story.char = id; writeSave(); } } }
+    else if (BUR.back && sisCan(p, a) === null) { sisBe(a, Math.abs(a.st.x - p.x) < GIRLS.near && a.st.onGround); BUR.back = false; } }
+  if (!BUR.solo && !BUR.hands && !BUR.back && !BUR.pick) { BUR.who = rig.id; BUR.pow = player.power || 0; }
+  if (story && story.char && KIDS.includes(story.char) && BUR.who) story.char = BUR.who;
+}
+function burStep(a, s, dt) {                         // (updateAllyOne) her, when she isn't just following you. True: this was her frame
+  if (!BUR.on) return false; const p = player, G = BUR.solo, H = BUR.hands;
+  if (G) { s.pinv = Math.max(s.pinv || 0, .5); a.pcmd = a.pnext = a.pact = a.stay = null; s.block = false; s.defOn = false; s.post = null;
+    if (G.ph === "pull") { G.pt += dt; const u = clamp((G.pt - G.wait) / G.T, 0, 1), e = u * u * (3 - 2 * u); s.face = G.dir; s.vx = 0; s.vy = 0; s.onGround = u <= 0; s.plat = null; s.sprint = true;
+      if (u > 0) { if (!G.go) { G.go = true; SFX.dash(); SFX.whoosh(); dust(s.x, s.y, 6, -G.dir); voice("attack"); } s.x = lerp(G.x0, G.x1, e); s.y = lerp(G.y0, G.y1, e) - 34 * 4 * u * (1 - u); bcPose(s, s.rig.id === "rose" ? "atk_r_thrust" : "atk_c_jab", clamp(.2 + .3 * u, 0, .5));
+        const k0 = s.bcK; burHard(s, 1, () => bcSweep(s, s.x, s.y, G.dir, 70 + 22 * (s.power || 0), 30, "haymaker", G.got, true, .9)); s.bcK = k0; if (Math.random() < dt * 40) glowGhost(s, a.A.col); }
+      if (u >= 1) { Object.assign(s, { x: G.x1, y: G.y1, plat: G.plat, onGround: true, atkT: -1, atkKind: null, sprint: false, sq: -.3, sqv: 0 }); player.landLockT = 0; player.heaveK = 0; burHard(s, .5, () => bcSlam(s, s.x, s.y, G.dir, true, 1 + .4 * (s.power || 0))); burHome(true); return true; } }
+    else { s.vx = s.onGround ? 0 : approach(s.vx, 0, 900 * dt); s.sprint = false; s.atkT = -1; s.atkKind = null; s.sit = s.onGround ? 1 : 0; s.sitGround = true; s.face = Math.sign(p.x - s.x) || s.face; partGrav(s, dt); moveBody(s, dt, 14); s.nrg = 1;
+      if (s.y > SINK + 20) { burHome(); return true; } }
+    s.z = approach(s.z || 0, 0, dt * 2); ejLook(s, dt); return true; }
+  if (!H) { if (p.link || s.link) p.link = s.link = null; return false; }
+  if (p.climb || p.zip || p.dive || p.swim || p.ledge || p.crawl) { p.link = s.link = null; BUR.off = s.x - p.x; s.pinv = 1; return false; }   // (both hands needed: she comes after you as ever)
+  const tx = -p.face * BUR.gap; BUR.off = approach(BUR.off, tx, 420 * dt + Math.max(0, Math.abs(BUR.off - tx) - 60) * 8 * dt);
+  const x = clamp(p.x + BUR.off, 24, WORLD - 24), g = groundAt(x), x0 = s.x, onP = p.plat && x > p.plat.x - 10 && x < p.plat.x + p.plat.w + 10; s.x = walled(x, p.x) ? p.x : x;
+  s.y = p.onGround ? (onP ? p.plat.y : !p.plat && g !== null && Math.abs(g - p.y) < 40 ? g : p.y) : lerp(s.y, p.y + 6, 1 - Math.exp(-dt * 22)); if (Math.abs(s.y - p.y) > 160) s.y = p.y;
+  Object.assign(s, { vx: p.vx, vy: p.vy, onGround: p.onGround, plat: p.plat || null, face: p.face, sprint: false, block: false, defOn: false, worn: false }); s.z = approach(s.z || 0, BUR.z, dt * 2.4); a.pcmd = a.pnext = a.pact = a.stay = null;
+  if (H) { H.t += dt; s.pinv = 2; if (H.swing >= 0) { const t0 = H.swing; H.swing += dt; if (t0 < .12 && H.swing >= .12) { const k = sisSet(s.rig)[p.onGround ? "ground" : "air"][0]; s.atkKind = k; s.atkT = 0; }   // (hers, a beat after yours)
+        if (s.atkKind) { const S = KIT.STRIKES[s.atkKind]; s.atkT += dt; if (s.atkT >= .14 && !H.hit) { H.hit = true; burWeak = true; try { bcSweep(s, p.x, s.y, p.face, 118, 60, "punch", new Set(), false, 0); } finally { burWeak = false; } } if (s.atkT >= (S.chain || .35)) { s.atkKind = null; s.atkT = -1; H.swing = -1; } } } }
+  burLink(p, s); ejLook(s, dt); return true;
+}
+function burLink(p, s) {                             // hand in hand: where their hands go, palm to palm between them (movelab's mends put them there)
+  if (!p.rig.hm || !s.rig.hm) return; const P = p.link || (p.link = { v: new THREE.Vector3() }), Q = s.link || (s.link = { v: new THREE.Vector3() });
+  P.v.set(X((p.x + s.x) / 2), Y(p.y) + (p.rig.heightPx || 92) * S * .4, ((p.z || 0) + (s.z || 0)) / 2 + .12); Q.v.copy(P.v);
+}
+function burSwing(p, control) {                      // (updatePlayer) hand in hand: a press, one blow of yours and one of hers. No strings, no up, down or running attacks, no charge
+  const H = BUR.hands; if (!H || p !== player || atkBuf <= 0) return; if (!control || p.block || p.atkT >= 0 || p.climb || p.crawl) { if (p.atkT >= 0) atkBuf = 0; return; }
+  atkBuf = 0; upPend = -1; const S = sisSet(p.rig), L = p.onGround ? S.ground : S.air; p.chain = null; startStrike(p, L[H.n++ % 2 && p.onGround ? 1 : 0]); p.solo = true; H.swing = 0; H.hit = false;
+}
+function burTick(dt) {                               // (after your own frame) on your own: gone off and come back to her, and it's the two of you again
+  const G = BUR.solo, a = sisOf(), p = player; if (!G || !a || p.dead) return; G.t += dt; if (G.ph === "pull") { p.vx = 0; return; }
+  const d = Math.hypot(p.x - a.st.x, p.y - a.st.y); if (d > 170) G.far = true;
+  if (G.far && d < 56 && p.onGround && p.atkT < 0 && !p.combo && !(p.hurtT > 0) && !(p.chargeT > 0)) burHome(true);
+}
 const budSide = A => blkRank({ A }) ? "blk" : "atk", memSide = m => m.A ? budSide(m.A) : "atk";   // (a team's two: an attacker and a blocker, one of each. Evil June an attacker: the user, 2026-11-05 "players also cannot have two attackers on a team. they need an attacker and a blocker so when selecting to add a buddy they find, it can only replace on of its kind")
 const teamSide = side => teamMembers().filter(m => m.sort !== "pet" && memSide(m) === side);   // (who's along of that kind)
 const teamAsks = A => teamCount() >= TEAM_MAX || teamSide(budSide(A)).length > 0;   // (a buddy found: straight in only to a free place of its own kind; else you choose, between it and the one of its kind)   // (two buddies, and a pet besides: the pets aren't partners now, 2026-11-02)
@@ -15704,7 +15896,7 @@ function sepStep(s, dt) {                             // about to stand in one n
   const v = d * clamp(Math.abs(push) * 7, 90, 320); s.vx = d > 0 ? Math.max(s.vx, v) : Math.min(s.vx, v);
 }
 function defBack(s) {                                 // guarding, behind you: a body's width apart at least (it was 46 px from you and 26 more each: in one another)
-  const p = player, D = partDefender(), Q = partnerList().map(P => P.q).concat(palsAll()).filter(q => q && q !== (D && D.q) && !q.post).sort((a, b) => partSlot(a) - partSlot(b));
+  const p = player, D = partGuard(), Q = partnerList().map(P => P.q).concat(palsAll()).filter(q => q && q !== (D && D.q) && !q.post).sort((a, b) => partSlot(a) - partSlot(b));
   let r = 0, hh = bodyHalf(p); for (const q of Q) { const h = bodyHalf(q); r = Math.max(46 + 26 * partSlot(q), r + hh + h + 4); if (q === s) return r; hh = h; }
   return 46 + 26 * partSlot(s);
 }
@@ -15766,7 +15958,7 @@ const archOfS = s => { if (!s) return null; const a = allies.find(a => a.st === 
 // written down here so each keeps its own. Stilt (the healer) and Rink (the woods' fire) keep their own kits
 Object.assign(BUD_ARCH, { flora: "wingmonk", stilt: "monk", burr: "bmage", coil: "mage", oldvic: "warrior", noro: "bmage", bin: "bmage", tusker: "monk", rotor: "monk", chispa: "ninja", tic: "ninja", tac: "warrior", pk: "warrior", estrella: "mage", pincho: "bmage", caracol: "bmage", mordi: "warrior" });
 Object.assign(ARCH, { monk: { blocker: true, blunt: true, roll: true }, wingmonk: { blocker: true, blunt: true, roll: true, parry: (D, e, dir) => wingGust(D, e, dir) }, bmage: { blocker: true, magic: true, blunt: false, blockStart: D => gustPush(D, false), parry: (D, e, dir) => gustPush(D, true, e, dir) } });
-const blkRank = a => (a && a.A && (a.A.heal || (ARCH[BUD_ARCH[a.A.id]] || {}).blocker)) ? 1 : 0;   // (a blocker type, or the healer: the block button's, the first of the two)
+const blkRank = a => a && a.A && a.A.sis ? (sisBlocks() ? 1 : 0) : (a && a.A && (a.A.heal || (ARCH[BUD_ARCH[a.A.id]] || {}).blocker)) ? 1 : 0;   // (a blocker type, or the healer: the block button's, the first of the two)
 function blkArch(name, ...a) { const D = partDefender(), AR = D && archOfP(D); if (AR && AR[name]) AR[name](D, ...a); }
 const parrySide = (p, e) => Math.sign(e.x - p.x) || p.face || 1;
 let foeDizzy = [];   // [{ e, sp: [stars], t }]
@@ -16537,9 +16729,10 @@ function partInput(dt) {                             // the buddy button: a pres
   teamFx(dt);
 }
 function lineBtn(B, on, dt) {                         // □, together: tapped, the line's next order; held, you back in front
+  if (BUR.hands) on = false;
   if (on && !B.on) { B.t = 0; B.act = null; }
-  if (on) { B.t += dt; if (!B.act && B.t >= LINE_HOLD) { B.act = "home"; lineSet(0, true); } }
-  if (!on && B.on && !B.act) lineSet(lineK + 1, false);
+  if (on) { B.t += dt; if (!B.act && B.t >= LINE_HOLD) { if (BUR.solo) { burHome(); B.act = "sis"; } else if (sisOf() && !BUR.on) { if (sisSwap()) B.act = "sis"; } else { B.act = "home"; lineSet(0, true); } } }   // (Rose and Camila both along: held, the other one's turn, as soon as you're both free for it)
+  if (!on && B.on && !B.act && (B.t < LINE_HOLD || !sisOf() || BUR.on)) lineSet(lineK + 1, false);
   if (!on) B.act = null; B.on = on; B.hold = false; B.full = false;
 }
 function lineSet(k, home) {                          // the line in this order now: each to its place, and the order over you
@@ -16643,7 +16836,7 @@ function shieldHold(r, s, i = 0) {                  // (i: the hand, 0 the left,
     _shQ.n.set((s.face || 1) * .87, 0, .5).normalize(); _shQ.x.set(-_shQ.n.z, 0, _shQ.n.x); _shQ.w.setFromRotationMatrix(_shQ.m.makeBasis(_shQ.x, _shQ.n, _shQ.up)); g.quaternion.slerp(_shQ.t.copy(_shQ.cw).invert().multiply(_shQ.w), .3); }   // (its face out to the side it's guarding, the way it faces, a little to us so it still reads: the user, 2026-11-05 "when the blocker blocks, have the shield facing the enemy". It was turned in the chest's own terms, and came out facing us)
   else g.quaternion.slerp(_shQ.side, .3); if (sh) g.position.set(c.x + .12, c.y + .02, c.z); else g.position.set(c.x, c.y - .02, c.z + z);
 }
-const shieldHolds = () => allies.forEach(a => { if (!a.A || !blkRank(a) || SHIELD_KIND[a.A.id] === "wings" || !a.r || !a.r.chest || !a.r.hands || a.r.hands.length < 2) return; if (!a.r.__shield) a.r.__shield = blkShield(a.r, a.A.col || "#a9dcea", a.A.id); shieldHold(a.r, a.st, a.A.heal ? 1 : 0); });   // (the healer's in his right: his basket's in his left)
+const shieldHolds = () => allies.forEach(a => { if (!a.A || a.A.sis || !blkRank(a) || SHIELD_KIND[a.A.id] === "wings" || !a.r || !a.r.chest || !a.r.hands || a.r.hands.length < 2) return; if (!a.r.__shield) a.r.__shield = blkShield(a.r, a.A.col || "#a9dcea", a.A.id); shieldHold(a.r, a.st, a.A.heal ? 1 : 0); });   // (the healer's in his right: his basket's in his left)
 const healHolds = () => { allies.forEach(a => { if (a.A.heal && a.r.__pile && a.r.__pile.visible) healHold(a.r, a.st); }); shieldHolds(); };   // (after this frame's pose, so it never lags his hands)
 function healPick(need) { const B = bag(), have = HEAL_KINDS.filter(k => B[k] > 0 || itemsInf); return have.find(k => HEAL_AMT[k] >= need) || have[have.length - 1] || null; }
 function healerUse(H, why) {                         // one of what he's carrying, for everyone: the smallest that'll do (all of them, if nothing will)
@@ -16701,11 +16894,12 @@ function teamLaunch(b) {
     o.pcmd = { type: "tap", up: false, down: false, fwd: false, air: true }; });   // (nobody else about: up at it with you)
 }
 const DEF_GAP = 70, DEF_SLIDE = .3, DEF_SLIDE_V = 980, DEF_HOP = .22, DEF_HOP_V = 2000, DEF_RUN = 1300, DEF_NEAR = 160;   // (the hop in: its time in the air, its speed at most; the run in after)
+const partGuard = () => burOn() ? null : partDefender();   // (who stands guard in front: with THE BURDEN, whoever carries it, you, and never a buddy. Its own gifts as a blocker still ask partDefender)
 const partDefender = () => { const L = partnerList(), ok = P => !!(P && P.q && !P.q.tcFly && !P.q.worn); return L.find(P => ok(P) && blkRank(P.a)) || L.find(ok) || null; };   // (the blocker; worn out, the next blocker along, or any buddy able: with the first worn out, nobody guarded. The user, 2026-11-05: "it should always be the blocker character up front even when they're not up front in the lineup")
 const defPosted = () => { const P = partnerList()[0]; return !!(P && P.q && P.q.post); };   // (COMMAND's put your blocker somewhere: the guard's your own, with its bubble)
 const defFace = () => { const p = player, e = foesAlive().filter(e => !walled(e.x, p.x) && Math.abs(e.x - p.x) < 800 && Math.abs(e.y - p.y) < 260).sort((a, b) => Math.abs(a.x - p.x) - Math.abs(b.x - p.x))[0]; const f = (p.bcGo && p.bcGo.dir) || p.face; return e ? Math.sign(e.x - p.x) || f : f; };   // (bcGo's dir: you turned round to boost your attacker up, your blocker still facing the front)
 function defendStep(s, dt) {                         // the guard's up: the defender jumps in front of you all and holds there, guard up; the rest of the team behind you, guard up
-  const p = player, D = partDefender(), me = D && D.q === s, fd = defFace(); s.block = true; s.face = fd;
+  const p = player, D = partGuard(), me = D && D.q === s, fd = defFace(); s.block = true; s.face = fd;
   if (me && s.post) { s.vx = approach(s.vx, 0, 3000 * dt); return; }   // (posted by COMMAND: it guards where it is, and the guard's yours, with its bubble, 2026-11-02)
   if (!me && s.post) { s.vx = approach(s.vx, 0, 3000 * dt); return; }   // (posted elsewhere: it guards where it is)
   const lsp = heroSpan() || (heroSpanLast && heroSpanLast.st === stage ? heroSpanLast.sp : null), onLv = Math.abs(s.y - p.y) < 40, keep = x => lsp && onLv ? clamp(x, lsp[0], lsp[1]) : x;   // (its place kept on what you stand on: up on a ledge, its place past the end was down off it, and it dropped there. The user, 2026-11-05)
@@ -16788,7 +16982,7 @@ function elemTick(dt) {                              // (partInput's, every fram
     if (E.t2 >= ELEM.back) T.back = true; }
 }
 function chargeInput(dt) {                          // △: a press (with a way, or none), or held with a way; with ↑, the team's jumps
-  const p = player, ok = mode === "play" && !!p && !p.dead && !paused && !menuUp && !modalOpen && !cine && !transit && !(intro && intro.lock), on = ok && held.charge, ax = (held.right ? 1 : 0) - (held.left ? 1 : 0);
+  const p = player, ok = mode === "play" && !!p && !p.dead && !paused && !menuUp && !modalOpen && !cine && !transit && !(intro && intro.lock) && !BUR.hands && !BUR.solo, on = ok && held.charge, ax = (held.right ? 1 : 0) - (held.left ? 1 : 0);
   const up = on && held.upRaw;
   hugTick(p, dt); fiveTick(dt);
   if (on && !chgB.on) { partInT = time; chgB = { on: true, t: 0, dir: ax, sortie: false, upT: -1, jumped: false, hug: 0, hugged: false, called: false, back: false, out: teamOn() }; upPend = -1; }   // (an ↑ pressed a moment before it: theirs, not a jump of yours)
@@ -17327,7 +17521,7 @@ const PLAYER_FIRST = 170;                          // (how much nearer than you 
 function foeTgt(b) {                               // who a baddy (or the boss) goes for (the user, 2026-10-26: "make enemies also target them. the prioritize attacking whoever is closer, camila or rose of their partners, thoguh the player is first priority for them"): you, unless a partner's a good deal nearer
   const p = player; if (!p || mode !== "play" || hideout || arena) return p;
   const far = q => Math.abs(q.x - b.x) + Math.abs(q.y - b.y) * .6; let best = p, bd = p.dead ? 1e9 : far(p) - PLAYER_FIRST;
-  for (const P of partnerList()) { const q = P.q; if (!q.rig || !q.rig.root.visible || q.sitAt || q.hideAt) continue; const d = far(q) - (q === b.ptgt ? 60 : 0); if (d < bd) { bd = d; best = q; } }   // (the one it's after already: a little stickier)
+  for (const P of partnerList()) { const q = P.q; if (!q.rig || !q.rig.root.visible || q.sitAt || q.hideAt || burAway(P)) continue; const d = far(q) - (q === b.ptgt ? 60 : 0); if (d < bd) { bd = d; best = q; } }   // (the one it's after already: a little stickier)
   b.ptgt = best === p ? null : best; return best;
 }
 const partnerBox = q => { const H = (q.rig && q.rig.heightPx) || 80; return { x1: q.x - 18, x2: q.x + 18, y1: q.y - H, y2: q.y }; };
@@ -17381,14 +17575,14 @@ function partnerTick(dt) {
 function teamMembers() {
   const L = [];
   [tamed, tamed2].forEach((t, j) => { if (t) L.push({ name: petDef(petSp(t), t.w).name, kind: petNoun(petSp(t)), sort: "pet", r: t.r, st: j ? pal2 : pal, sp: petSp(t), home: () => catLeave("% HEADS HOME", t) }); });
-  allies.forEach(a => L.push({ name: a.A.name, kind: allyMany(a.A) ? "BERRY BUDDIES" : "BERRY BUDDY", sort: "ally", A: a.A, r: a.r, st: a.st, home: () => { if (!MEET_ON && buddyAt.w === world) { buddyAt.rooms[a.A.id] = stage; (buddyAt.stay || (buddyAt.stay = {}))[a.A.id] = true; } allyLeave("% HEADS HOME", a); } }));   // (sent home: it leaves, the user 2026-10-30 "the other one will leave"; till then it waited here for next time)
+  allies.filter(a => !a.A.sis).forEach(a => L.push({ name: a.A.name, kind: allyMany(a.A) ? "BERRY BUDDIES" : "BERRY BUDDY", sort: "ally", A: a.A, r: a.r, st: a.st, home: () => { if (!MEET_ON && buddyAt.w === world) { buddyAt.rooms[a.A.id] = stage; (buddyAt.stay || (buddyAt.stay = {}))[a.A.id] = true; } allyLeave("% HEADS HOME", a); } }));   // (sent home: it leaves, the user 2026-10-30 "the other one will leave"; till then it waited here for next time)
   if (ejPal() && !(teamAsk && teamAsk.noroNew)) { const nm = (EJ_DEF || {}).name || "EVIL JUNE"; L.push({ name: nm, kind: "RIVAL", r: ej.r, st: ej.st, home: () => { ejEnd(); toast(nm + " HEADS OFF · TILL NEXT TIME", 2600); } }); }
   return L;
 }
 function teamChoose(nc, only) {                    // a fourth: everything stops, and you pick who goes home (the newcomer last, picked to start with; only "pet": just the pet, a new one for its place; else the buddies, the pet not one of them since 2026-11-03)
   teamAsk = { noroNew: nc.kind === "RIVAL" }; const side = only ? null : nc.A ? budSide(nc.A) : nc.kind === "RIVAL" ? "atk" : null, all = teamMembers().filter(m => only ? m.sort === only : m.sort !== "pet"), same = side ? all.filter(m => memSide(m) === side) : all;   // (side: only one of its own kind for it to take the place of, an attacker for an attacker, a blocker for a blocker)
   const L = [...(same.length ? same : all), { ...nc, isNew: true }]; teamAsk = { L, sel: L.length - 1 };
-  $("teamMnu").querySelector(".bar").textContent = side && same.length ? "ONE ATTACKER AND ONE BLOCKER · " + (side === "blk" ? "WHICH BLOCKER" : "WHICH ATTACKER") + " GOES HOME?" : "TWO PARTNERS AT A TIME · WHO GOES HOME?"; for (const k in keys) keys[k] = false; jumpBuf = atkBuf = 0;
+  $("teamMnu").querySelector(".bar").textContent = side && same.length && !girlsOn() ? "ONE ATTACKER AND ONE BLOCKER · " + (side === "blk" ? "WHICH BLOCKER" : "WHICH ATTACKER") + " GOES HOME?" : girlsOn() && !only ? "ONE BUDDY AT A TIME · WHO GOES HOME?" : "TWO PARTNERS AT A TIME · WHO GOES HOME?"; for (const k in keys) keys[k] = false; jumpBuf = atkBuf = 0;
   menuUp = "team"; SFX.confirm();
   $("teamBtns").innerHTML = L.map((m, i) => { const ab = teamAbout(m), img = m.r ? rigHead(m.r, m.st) : "";   // a card each: their face, and what they can do (the user, 2026-11-03: "show a picture of each one and their abilities so the player can select wisely")
     return `<button data-t="${i}">${img ? `<img alt="" src="${img}">` : ""}<b>${m.name}</b><small>${m.kind}${ab.role ? " · " + ab.role : ""}${m.isNew ? " · NEW" : ""}</small>` +
@@ -18509,6 +18703,7 @@ function rigPrune() {                               // (before a new one's built
   while (idle.length > RIG_KEEP) { const [T, k] = idle.shift(); KIT.dispose(T[k]); delete T[k]; }
 }
 function allyRig(A) {
+  if (A.sis) return roster.find(q => q.id === A.id);   // (the other girl: her own)
   if (ALLY_RIGS[A.id]) { ALLY_RIGS[A.id].usedT = time; return ALLY_RIGS[A.id]; }
   rigPrune();
   const id = A.lead || A.id, ks = A.kit && rosterSpecs().find(q => q.id === A.kit), r = ks ? buildChar(JSON.parse(JSON.stringify(ks))) : buildChar(buddySpec(id)); if (!ks) dressAlly(r, id); r.root.visible = r.shadow.visible = false; return (ALLY_RIGS[A.id] = r);
@@ -18712,7 +18907,7 @@ let arrive = [], arriveNext = null;   // (arriveNext: the world's third, met in 
 let budAskUp = false; const freeDuo = [];   // (budAskUp: the question's up, play held · freeDuo: free play's worlds whose two have met you, story.duo a story's)
 function localPairArrive() {
   if (!player || world === 9 || !WORLDS[world] || LV_EDIT) return; const met = story ? (story.duo = story.duo || []) : freeDuo, first = !met.includes(world), meet = () => { if (first) { met.push(world); if (story) writeSave(); } };   // (LV_EDIT: the level editor's test play, just you in the room, nothing asked)
-  const { A, A2 } = worldPair(world), L = [A, A2].filter(a => a && !allyWith(a)); if (!L.length) return meet();   // (both with you already: nothing to ask)
+  const { A, A2 } = worldPair(world), L = [A, A2].filter(a => a && !allyWith(a)); if (girlsOn()) { if ([A, A2].some(a => a && allyWith(a))) return meet(); L.length = Math.min(L.length, 1); } if (!L.length) return meet();   // (one place: its first)   // (both with you already: nothing to ask)
   const out = localsOut(L.length); if (first && !out.length) { meet(); return worldTeamJoin(); }   // (the first time in, with room for them: there in the room ahead, as ever)
   if (menuUp || rideS || paused) { teamFresh = true; return; }   // (a menu or the bus up: asked once it's gone)
   meet(); budAskUp = true; for (const k in keys) keys[k] = false; jumpBuf = atkBuf = 0;
@@ -18724,7 +18919,7 @@ function localPairArrive() {
 // someone's place, or you've been before; yes, the ones they replace head home, back on the bell's list to call up again)
 function localsOut(n) {                              // who'd make room for n of the world's two: the buddies from elsewhere, the newest first, then Evil June if she's along
   const { A, A2 } = worldPair(world), L = []; let free = TEAM_MAX - teamCount();
-  allies.filter(a => a.A !== A && a.A !== A2).reverse().forEach(a => { if (free < n) { L.push({ name: a.A.name, go: () => allyLeave("% HEADS HOME", a) }); free++; } });
+  allies.filter(a => !a.A.sis && a.A !== A && a.A !== A2).reverse().forEach(a => { if (free < n) { L.push({ name: a.A.name, go: () => allyLeave("% HEADS HOME", a) }); free++; } });
   if (free < n && ejPal()) { const nm = (EJ_DEF || {}).name || "EVIL JUNE"; L.push({ name: nm, go: () => { ejEnd(); toast(nm + " HEADS OFF · TILL NEXT TIME", 2600); } }); }
   return L;
 }
@@ -18734,7 +18929,7 @@ function worldTeamJoin() {                          // its two (as many as there
   const took = new Set([...teamMembers().filter(m => m.sort !== "pet").map(memSide)]);   // (a place of its own kind free: one attacker, one blocker)
   if (A && !allyWith(A) && free > 0 && !took.has(budSide(A))) { L.push({ kind: "ally", A, w: world }); free--; took.add(budSide(A)); }
   if (A2 && !allyWith(A2) && free > 0 && !took.has(budSide(A2))) { L.push({ kind: "ally", A: A2, w: world }); free--; took.add(budSide(A2)); }
-  { const { A3 } = worldPair(world); arriveNext = A3 && !allyWith(A3) ? { A: A3, w: world, go: false } : null; }   // (the third, the second attacker: in the next room you go into, at a fight, 2026-11-02)   // (its second buddy; its pet's out somewhere, eating or digging, to be found and petted: 2026-11-02)
+  { const { A3 } = worldPair(world), N = girlsOn() && L.length && L[0].A === A ? A2 : A3; arriveNext = N && !allyWith(N) ? { A: N, w: world, go: false } : null; }   // (one buddy's place: its second in the next room, to swap for or not)   // (the third, the second attacker: in the next room you go into, at a fight, 2026-11-02)   // (its second buddy; its pet's out somewhere, eating or digging, to be found and petted: 2026-11-02)
   const f = Math.random() < .5 ? 0 : 1; (f ? [1, 0] : [0, 1]).forEach((i, j) => { if (L[i]) arrivePlace(L[i], j === 0, j); });   // (one of them at a berry if there is one, placed first; the other sat; which, by chance)
   partSeen = new Set();
 }
@@ -18794,11 +18989,12 @@ function allyPlace(x, y, face, ally = allies[0]) { if (!ally) return; const s = 
 function updateAlly(dt) {                          // with you: just behind you (each a step further back), hopping up and down after you, and at any baddy (or the boss) that comes near
   if (teamFresh && mode === "play" && player && !transit && !hideout && !stronghold && !arena && !(intro && intro.lock)) { teamFresh = false; localPairArrive(); }   // (into a world: its two; back again, asked first)
   if (arriveNext && arriveNext.go && mode === "play" && player && !transit && !hideout && !stronghold && !arena && !cine) { const N = arriveNext; arriveNext = null;   // (the world's third: here, at a fight, if there's room)
-    if (N.w === world && !allyWith(N.A) && !teamAsks(N.A)) arrivePlace({ kind: "ally", A: N.A, w: world }, true, 0); }
+    if (N.w === world && !allyWith(N.A) && (girlsOn() || !teamAsks(N.A))) arrivePlace({ kind: "ally", A: N.A, w: world }, true, 0); }
   if (allyBring !== null && mode === "play" && player && !transit) { const L = Array.isArray(allyBring) ? allyBring : [allyBring]; allyBring = null;   // (a loaded game's: by their names, from any world now)
-    L.forEach(id => { const A = ALLIES.find(a => a.id === id) || ALLIES.find(a => a.w === id && a.w === world); if (!A || allyWith(A) || allies.length >= TEAM_MAX || teamSide(budSide(A)).length) return;   // (one of its kind along already: not it)
+    L.forEach(id => { const A = ALLIES.find(a => a.id === id) || ALLIES.find(a => a.w === id && a.w === world); if (!A || allyWith(A) || teamCount() >= TEAM_MAX || teamSide(budSide(A)).length) return;   // (one of its kind along already: not it)
       const r = allyRig(A), a = allyJoin(A, r, makeState(player.x, r), true); allyPlace(player.x - player.face * 90, player.y, player.face, a); }); }
   if (mode !== "play" || !player) return;
+  sisKeep(); burKeep(dt);
   updateGlows(dt); shotsUpdate(dt);                // (the specials' light, on its way; the heroines' shots, and her steam)
   allies.slice().forEach((a, k) => { if (allies.includes(a)) updateAllyOne(a, k, dt); });
 }
@@ -18865,10 +19061,11 @@ function updateAllyOne(ally, k, dt) {              // (k: its place in the line 
   if (campSit(s, allyKey(k), dt, r)) { s.vy = Math.min(s.vy + GRAV * dt, 1100); moveBody(s, dt, 14); ejLook(s, dt); crewStep(ally, dt, false); return; }   // (at a rest stop: on its stump by the fire)
   if (s.wave > 0 && (ally.waveT -= dt) <= 0) s.wave = 0;
   ally.atkCd -= dt; ally.hopT -= dt;
+  if (A.sis && burStep(ally, s, dt)) return;   // (THE BURDEN: resting on her own, called in, or held by the hand)
   if (towerStep(s, dt, ally) || hugWith(s, dt) || climbWith(s, dt)) { ejLook(s, dt); crewStep(ally, dt, false); return; }   // (towerStep: C9, sent up a lookout to its button, 2026-11-04)   // (the group hug: in to you; up a climb after you)
   s.ownEl = budFireO(ally) ? "fire" : BUD_OWN[A.id] === "zap" ? "zap" : null;   // (its own power, on its every blow: partHitFoe)   // (Stilt's lightning, a monk now his basket's Flora's: an archetype of his own doesn't take it off him, 2026-11-08)
-  s.blkR = !!blkRank(ally) && partDefender() && partDefender().a === ally;   // (the blocker in front: its guard a deep squat, charkit, 2026-11-04 "make stilt and any other blocker's stance more squatted so it's obvious what they're doing")
-  const SET = setOf(r.spec), busy = partHuman(ally, s, dt, { set: SET, sp: KIT.BUDDY_SP[A.lead || A.id] || (SET.charge || [])[2], plain: (KIT.BUDDY_PLAIN || {})[A.lead || A.id], shoot: A.shoot, col: A.col, crew: ally.crew,
+  s.blkR = !!blkRank(ally) && partGuard() && partDefender().a === ally;   // (the blocker in front: its guard a deep squat, charkit, 2026-11-04 "make stilt and any other blocker's stance more squatted so it's obvious what they're doing")
+  const SET = A.sis ? sisSet(r) : setOf(r.spec), busy = partHuman(ally, s, dt, { set: SET, sp: KIT.BUDDY_SP[A.lead || A.id] || (SET.charge || [])[2], plain: (KIT.BUDDY_PLAIN || {})[A.lead || A.id], shoot: A.shoot, col: A.col, crew: ally.crew,
     voice: (sp, i) => { if (sp) SFX.buddy(A.id, "sp"); else if (i === 0 && Math.random() < .35) SFX.buddy(A.id, "atk"); } });   // (its voice: into a special always, a string now and then)
   const wet = world === 13 && deepWetAt(s.y); s.dive = wet;   // (under the deep's water: swimming, its swim pose and its bubble on, not sinking and put back by you over and over)
   if (wet && !busy && !s.post) swimAfter(s, p, behind, k * 30, dt); else if (!busy) partFollow(s, partSlot(s), dt);
@@ -18974,7 +19171,7 @@ function bonStep(o, dt) {                          // (a frame of Bon's flight: 
 }
 function glowGhost(s, col) {                       // an afterimage: a soft glow where it just was
   const o = { kind: "ghost", col, t: 0, hit: [], x: s.x, y: s.y - (s.rig && s.rig.heightPx || 90) * .5, vx: 0, vy: 0, life: .26, w: 1.4, h: 1.9, pass: true, ghost: true };
-  o.halo = glowMesh(col); o.core = glowMesh("#ffffff"); o.tr = []; glows.push(o);
+  o.halo = glowMesh(col); o.core = glowMesh("#ffffff"); o.halo.userData.bgOut = o.core.userData.bgOut = true; o.tr = []; glows.push(o);   // (bgOut: out of the depth, or its sheet cuts a square out of HERO LIGHT's shade)
 }
 function boltZap(s, col, boss, got) {             // Coil: lightning off the baton into the two nearest baddies the spin didn't reach
   const L = baddies.filter(b => !b.dead && !b.gone && !b.under && !b.sad && !b.flee && !b.sleep && b.happyT === undefined && !got.includes(b) && !walled(b.x, s.x) && Math.abs(b.x - s.x) < 330 && Math.abs(b.y - s.y) < 140)
@@ -24070,9 +24267,10 @@ function buildBeach(k = 0, seed = k) {
   const hi = !!ST.tut && (ST.elev || 0) > 0, lowY = Y(GROUND + ROW_H), sb = hi ? lowY : 0, zb = hi ? -12 : -9;   // (hi: a room up on the bluff, row B: the beach itself a row down, lowY; sb the sand's level by the sea, zb where the slope down to it starts)
   const tbG = x => !!ST.tbridge && (ST.gaps || []).some(([a, b]) => x > a && x < b), WY = Y(WATER), gAt = x => Y((tbG(x / S) ? null : groundAt(x / S)) ?? (hi ? GROUND + ROW_H : GROUND)), bush = ["#4f8a3a", "#3f7a33", "#6a9a3a"].map(c => toon(c));
   const seaM = shaderMat(SEA_VS, SEA_FS, { uT: { value: 0 }, ...seaCols() });
+  if (hi && DEEP_BACK) seaM.uniforms.uHigh.value = 1;
   const seaY = hi ? WY + lowY : WY;   // (the sea's level: up on the bluff, a row down with the beach, as the room under it has it. It was at the bluff's own level, the sand's slope running up into it, so the top of C2 and the bottom of B2 didn't match: the user, 2026-11-05)
   const sea = new THREE.Mesh(new THREE.PlaneGeometry(230, 92, 230, 92).rotateX(-Math.PI / 2), seaM); at(sea, WX / 2, seaY, -36); scene.add(sea); keep.add(sea);
-  if (hi) { const far = new THREE.Mesh(new THREE.PlaneGeometry(700, 182, 70, 18).rotateX(-Math.PI / 2), seaM); at(far, WX / 2, seaY, -173); scene.add(far); keep.add(far); }   // (from up there, the sea on out into the haze: from that high, its near piece's far edge came up well short of the horizon)
+  if (hi) { const far = new THREE.Mesh(new THREE.PlaneGeometry(700, 194, 70, 20).rotateX(-Math.PI / 2), seaM); at(far, WX / 2, seaY, -167); scene.add(far); keep.add(far); }   // (from up there, the sea on out into the haze: from that high, its near piece's far edge came up well short of the horizon)
   const sky = new THREE.Mesh(new THREE.PlaneGeometry(150, 36), new THREE.MeshBasicMaterial({ map: waveSkyTex(k), fog: false })); at(sky, WX / 2, 12, -80); if (hi) { sky.scale.set(2.9, 4.06, 1); sky.position.set(WX / 2, seaY + 54, -265); } scene.add(sky); keep.add(sky);   // (up on the bluff, back behind the far sea, as big to the eye as ever)
   // the sand, and its slope down into the sea; the foam running up and back
   const lo = ST.cove ? X(ST.ground[2][0]) + 1.5 : -8;   // (the hidden cove: its pool at the left, the sand only from the slope on, nothing growing in the water)
@@ -28274,6 +28472,7 @@ function catCallTick(dt) {
 const otherHero = () => { const id = KIDS.includes(rig.id) ? otherKid(rig.id) : "camila"; return roster.find(r => r.id === id) || rig; };
 function swapHero(r) {                               // the diplomat's work: the other one takes over, right where you stand
   if (!r || r === rig) { closeNpc(); return; }
+  if (BUR.hands) { closeNpc(); toast("SHE NEEDS A REST FIRST", 2200); return; } if (BUR.solo) { closeNpc(); burHome(); return; }   // (hand in hand there's nobody to swap with; on your own, it's back to the other one)
   const old = player; rig.root.visible = rig.shadow.visible = false; if (old.bubble) { actors.remove(old.bubble.m); old.bubble.m.geometry.dispose(); old.bubble = null; }
   rig = r; sel = roster.indexOf(r); if (story) story.char = r.id;
   player = makeState(old.x, r); Object.assign(player, { y: old.y, face: old.face, spare: old.spare, hp: Math.min(old.hp, maxHp()), power: old.power || 0, onGround: old.onGround, plat: old.plat, inv: .6 }); r.root.visible = r.shadow.visible = true;
@@ -30699,8 +30898,9 @@ function stepBack(e, boss) {                         // the step back itself: al
 const WPN_K = [1, 2, 3, 6], WKB_K = [1, 1.15, 1.3, 1.75];   // (a blow ×, its knock-back ×, by the weapon's size: the fully grown one twice the one before it (4× the base till the user, 2026-11-04: "the strongest form of the weapons should be noticeably stronger to justify for them getting fatigued"))
 const POWER_PCT = [25, 50, 75, 150]; let partBlow = false, partWeak = false, partBoost = 1, shotNow = false, partLone = false;   // (partWeak: a blow of one they went in with on their own, partAuto)
 const wKB = () => partBlow ? 1 : WKB_K[Math.min(3, player.power || 0)];   // (and its blows knock them further, the bigger it is)
-const CAMILA_EXTRA = 1, heroDmg = kind => { const z = player.power || 0; if (kind === "stomp") return 2; if (partBlow) return (partWeak ? 1 + Math.floor(z / 2) : 2 + z) * partBoost;   // (theirs: on your command, 2 + the size; on their own, lighter)
-  return (2 + (player.rig && player.rig.id === "camila" ? CAMILA_EXTRA : 0) + (((player.atkT >= 0 && KIT.STRIKES[player.atkKind]) || {}).dmg || 0) + (player.dmgPlusT > time ? player.dmgPlus || 0 : 0) + shotPlus) * WPN_K[Math.min(3, z)] * (1 + GEAR_K * (player.powG || 0)); };   // (+ the blow's own dmg: Rose's charged cartwheels, 2026-10-28; the power-up's ×2 gone, the user, 2026-11-05 "can we remove the power multiplying item?")
+let burBlow = 0, burWeak = false;   // (THE BURDEN: her lunge's own damage · her blow with your hand in hers)
+const CAMILA_EXTRA = 1, heroDmg = kind => { const z = player.power || 0; if (burBlow) return burBlow; if (kind === "stomp") return 2; if (partBlow) return (partWeak ? 1 + Math.floor(z / 2) : 2 + z) * partBoost * (burWeak ? BUR.weak : 1);   // (theirs: on your command, 2 + the size; on their own, lighter)
+  return (2 + (player.rig && player.rig.id === "camila" ? CAMILA_EXTRA : 0) + (((player.atkT >= 0 && KIT.STRIKES[player.atkKind]) || {}).dmg || 0) + (player.dmgPlusT > time ? player.dmgPlus || 0 : 0) + shotPlus) * WPN_K[Math.min(3, z)] * (1 + GEAR_K * (player.powG || 0)) * (BUR.hands ? BUR.weak : 1); };   // (+ the blow's own dmg: Rose's charged cartwheels, 2026-10-28; the power-up's ×2 gone, the user, 2026-11-05 "can we remove the power multiplying item?")
 // GLOS'S ROOTS ROUND HER BERRIES (the user, 2026-11-02): "put thin roots that look like glos' arms around all the enemies. the player can break these by just attacking,
 // similar to when berries have armor, but the fire attack will break it quicker" · "the player needs to hit with two combos to break it, however much damage that is, but
 // only one hit of the fire attack buddy to break the vines. then their damage is normal, but they can just break the vines faster". Every berry in Berry Woods (not a sad one)
@@ -30759,6 +30959,7 @@ function hitBaddy(b, dir, kind) {                   // (ATK power is the weapon'
   if (b.inv > 0 || b.dead || b.gone) return false;
   if (b.calm) surprise(b.calm.gid);                                    // (caught napping: the whole lot of them are up)
   if (b.sleep) { if (kind === "stomp") { startle(b); return true; } b.sleep = false; }   // hit it instead and it just wakes up (and fights)
+  if (b.web > 0 && burBlow) webBreak(b, false);     // (her lunge: right through them)
   if (b.web > 0 && !hatTop(b)) {                   // (its pineapple hit from above pops it, roots or not: in Berry Woods every berry wears them, so the pineapple never popped. The user, 2026-11-05 "i was jumping on a berry witha  pineapple and hitting it and it didnt pop")   // Glos's roots round it: the blow goes into them (a fire one through them at once), no harm to the berry yet
     b.web = partFire ? 0 : b.web - 1; b.flash = .08; b.inv = .12; b.hurtT = Math.max(b.hurtT, .12); b.vx = dir * 110 / b.wt; hitFeel(b, dir, kind, false);
     if (b.webM) b.webM.scale.setScalar(1.14); SFX.wood(); sparks(b.x - dir * b.hw * .5, b.y - b.h * .55, 4);
@@ -30915,17 +31116,17 @@ const GROW_EVERY = 3, GROW_T = 1.0, GROW_POP = .36;   // every third won back ·
 // What still boosts it for a while (the beps' hideout, a big heal berry, three heal berries at full health) holds till the next world or knock-out
 const wpnTier = () => !upOn(world) ? 0 : freedNow() ? 3 : (u => u >= 75 ? 3 : u >= 50 ? 2 : u >= 25 ? 1 : 0)(upNow());
 let wpnWorld = -1;
-function wpnByUprise(pop) { const p = player; if (!p) return; const t = wpnTier();
+function wpnByUprise(pop) { const p = player; if (!p) return; const t = wpnTier(); if (burFree()) { if (!pop || t > BUR.pow) burPow(t); return; }   // (hers, not yours: THE BURDEN)
   if (pop) { if (wpnKind(p) && t > (p.power || 0) && !p.dead) growWeapon(p, t); return; }
   p.power = t; p.wsizeV = t; p.grow = null; p.wKills = 0; }
 const wpnLabel = () => "WEAPON SIZE: " + ((player && player.power || 0) + 1) + " OF 4 · " + POWER_PCT[player && player.power || 0] + "% POWER";
 function gainPower() {                           // one more won back into your weapon (a boss too): every third, it grows a size
-  const p = player; if (!p || p.dead || (p.power || 0) >= 3) return;
+  const p = player; if (!p || p.dead || (p.power || 0) >= 3 || burFree()) return;
   p.wKills = (p.wKills || 0) + 1; if (p.wKills >= GROW_EVERY) growWeapon(p, (p.power || 0) + 1);
 }
 const wpnKind = p => { const pr = p.rig && p.rig.spec.outfit && p.rig.spec.outfit.prop; return pr && (pr.kind === "gauntlet" || pr.kind === "sword") ? pr.kind : null; };
 function growWeapon(p, to) {                     // it grows (or straight to the biggest: FULL POWER): you're held still while it gathers and bursts out
-  to = clamp(Math.round(to), 0, 3); p.wKills = 0; if (to <= (p.power || 0)) return;
+  to = clamp(Math.round(to), 0, 3); if (p === player && burFree()) { burPow(Math.max(BUR.pow, to)); return; } p.wKills = 0; if (to <= (p.power || 0)) return;
   const from = p.wsizeV ?? (p.power || 0); p.power = to; if (!wpnKind(p)) return;   // (no weapon to grow: the power's there all the same)
   p.grow = { t: 0, from, to, popped: false };
   p.combo = null; p.chain = null; p.chargeT = 0; p.chargeLv = 0; p.atkT = -1; p.atkKind = null; p.tackle = null; p.tkCharge = null; p.block = false; p.queued = false; p.fidget = null;
@@ -30981,7 +31182,7 @@ function growFxSync(now) {
   F.rays.position.set(F.x, F.y, F.z + .1); F.rays.scale.setScalar(2 + 9 * e); F.rays.rotation.z = u * .6; F.rays.material.opacity = .85 * f;
   const v = Math.min(1, u * 1.25); F.ring.position.set(F.x, F.y, F.z + .15); F.ring.scale.setScalar(.6 + 7.5 * (1 - (1 - v) ** 2)); F.ring.material.opacity = .8 * (1 - v) ** 1.5;   // (the second ring: slower and wider than the first)
 }
-const teamChargeOK = p => p === player && !!wpnKind(p) && (p.power || 0) >= 3 && !!((KIT.GIANT_SETS[wpnKind(p)] || [])[3] || {}).teamCharge;   // (Camila's arm, and Rose's sword since 2026-11-01)
+const teamChargeOK = p => p === player && !BUR.hands && !BUR.solo && !!wpnKind(p) && (p.power || 0) >= 3 && !!((KIT.GIANT_SETS[wpnKind(p)] || [])[3] || {}).teamCharge;   // (Camila's arm, and Rose's sword since 2026-11-01)
 const _tcV = new THREE.Vector3();
 function teamChargeTick(dt) {                       // (every frame, after the partners' own: where the team is through the charge, and the ones flung)
   const p = player; if (!p || mode !== "play") return; const lv = p.tcLv || 0;
@@ -31384,7 +31585,7 @@ function hurtPlayer(d, src) {
   if (p.tackle || (p.combo && p.combo.tackle)) { freezeReset();   // mid-tackle (or the charged one): it costs the heart (and a level of ATK), but no knockback, no stun: you keep going
     takeHit(p, hurtK(src)); updateHearts(true);  p.inv = .6; p.hitFlash = .25; shake = Math.max(shake, 5); sparks(p.x, p.y - 40, 6); SFX.hurt(); voice(p.hp <= 0 ? "ko" : "hurt");
     if (src) src.life = Math.min(src.life, src.t);
-    if (p.hp <= 0) { p.tackle = null; p.combo = null; p.dead = true; p.hurtT = 99; p.inv = 0; p.vy = -560; p.vx = d * 300; shake = 12; hitstop = .14; puffs(p.x, p.y - 40, 6, 30, 160); SFX.ko(); }
+    if (p.hp <= 0 && !burFall()) { p.tackle = null; p.combo = null; p.dead = true; p.hurtT = 99; p.inv = 0; p.vy = -560; p.vx = d * 300; shake = 12; hitstop = .14; puffs(p.x, p.y - 40, 6, 30, 160); SFX.ko(); }
     return true;
   }
   const overhead = src && ((src.vy > 200 && Math.abs(src.vx) < 60) || src.nob);   // drops from above (and geysers from below) can't be blocked
@@ -31401,7 +31602,7 @@ function hurtPlayer(d, src) {
   if (ph) { hitstop = Math.max(hitstop, PH.hitstopFrames / 60); if (accShake) feelShake(PH.shake, d); shake = Math.max(shake, 3); sparks(p.x, p.y - 40, 6); feelSparks(p.x, p.y - (p.rig.heightPx || 92) * .55, 9, d); rumble(90, 1); }
   else { shake = Math.max(shake, 6); hitstop = .05; sparks(p.x, p.y - 40, 8); rumble(70, .9); }
   SFX.hurt(); if (ph) { if (SFX.thump) SFX.thump(1.3); if (SFX.body) SFX.body(p.rig.heightPx || 92, false, 1.3); } voice(p.hp <= 0 ? "ko" : "hurt");   // (and a heavier sound: a thump and the blow on the body)
-  if (p.hp <= 0) { p.dead = true; p.hurtT = 99; p.inv = 0; p.vy = -560; p.vx = d * 300; shake = 12; hitstop = .14; puffs(p.x, p.y - 40, 6, 30, 160); SFX.ko(); }
+  if (p.hp <= 0 && !burFall()) { p.dead = true; p.hurtT = 99; p.inv = 0; p.vy = -560; p.vx = d * 300; shake = 12; hitstop = .14; puffs(p.x, p.y - 40, 6, 30, 160); SFX.ko(); }
   return true;
 }
 
@@ -31456,7 +31657,7 @@ const guardFx = (() => {
 })();
 const GUARD_C = new THREE.Color("#c6f3ff"), GUARD_LOW = new THREE.Color("#ff9bb8"), GUARD_SEG = 40;   // (its colour, going pink near the end · RingGeometry's and CircleGeometry's segments: drawn from the middle out, setDrawRange)
 function syncGuard(dt) {
-  const p = player, G = guardFx, out = !!(p && p.bcGo && p.bcGo.k === "out" && held.block), D = out ? partDefender() : null, Dq = D && D.q && D.q.bc && D.q.bc.k === "base" && !D.q.worn ? D.q : null;   // (you out from behind it on ○: the shield's your blocker's, there where it holds)
+  const p = player, G = guardFx, out = !!(p && p.bcGo && p.bcGo.k === "out" && held.block), D = out ? partGuard() : null, Dq = D && D.q && D.q.bc && D.q.bc.k === "base" && !D.q.worn ? D.q : null;   // (you out from behind it on ○: the shield's your blocker's, there where it holds)
   const on = mode === "play" && !!p && !p.dead && (p.block || !!Dq), W = Dq || p; if (W !== G.at) { if (G.show > .5) G.show = .5; G.at = W; }   // (W: who it's drawn on. The user, 2026-11-04: "show the blocking symbol still so it's obvious what's happening")
   G.show = approach(G.show, on ? 1 : 0, dt * 12); G.hit = Math.max(0, G.hit - dt); G.brk = Math.max(0, (G.brk || 0) - dt);
   G.g.visible = mode === "play" && !!p && (G.show > .01 || G.hit > 0 || G.brk > 0);
@@ -31976,7 +32177,7 @@ function update(dt) {
   cannonCheck(dt); bwalkCheck();
   partInput(dt); updateIntro(dt); updateCine(dt); updateCameo(dt); updateEJ(dt); updateAlly(dt); updateAllyHere(dt); updateMeet(dt); updateNpcs(dt); catCallTick(dt);
   sitHudTick();
-  if (player.auto) autoPlayer(dt); else if (player.sit || seatTry()) sitPlayer(dt); else updatePlayer(dt); heroSane(player);   // (sat in a chair by a rest stop's fire: any button to get up. It was only ever read in a hideout: stuck sat there, running on the spot, the user 2026-10-27)
+  if (player.auto) autoPlayer(dt); else if (player.sit || seatTry()) sitPlayer(dt); else updatePlayer(dt); heroSane(player); burTick(dt);   // (sat in a chair by a rest stop's fire: any button to get up. It was only ever read in a hideout: stuck sat there, running on the spot, the user 2026-10-27)
   if (STAGES[stage].gift && story && !story.armed && !gift && exitOpen && !transit && player.x > WORLD - 330) startGift();   // (the beach's third room: the bep's there as you head for the way out)
   updatePal(dt); teamChargeTick(dt); partnerTick(dt); rollTeamTick(dt); updateWild(dt); updateStrays(dt); updateBaddies(dt); blockWall(); quickTick(dt); updateFriends(dt); updateArena(dt); markSeen(); patrolLockTick(); updateBepEvent(dt); updateGifts(dt); updateCrates(dt); updateCrumbles(dt); updateRockfall(dt); updateSecret(dt); updateLoot(dt); updatePatrol(dt); if (duo) updateDuo(dt); else if (bossIn) { updateEnemy(dt); foeOffGaps(); } combat(); updateHazards(dt);
   if (trap) updateTrap(dt); if (stronghold) updateStronghold(dt);

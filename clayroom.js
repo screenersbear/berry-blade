@@ -189,6 +189,14 @@ window.BerryClayRoom = (function () {
       for (let i = 0; i < p.count; i++) { const X0 = p.getX(i) + (xa + xb) / 2, t = p.getY(i) + .5, e = t * t * (3 - 2 * t), Z = z0 + (z1 - z0) * t, Y = y0 + (y1 - y0) * e + fbm((X0 + OX) * .35, t * 2, seed, seed) * .55 * Math.sin(t * Math.PI);
         p.setXYZ(i, X0, Y, Z); }
       g.computeVertexNormals(); return mesh(g, col, 0, 0, 0, null, false); }
+    // DEEP BACKGROUNDS (Starky, 2026-12-24: "it looks almost like a wall of green in the background, which feels unnatural"; ?flatback: the flat boards and the straight bank before)
+    function crownRow(xa, xb, y, z, r, gap, cols, seed, jy = 1, leafy = false) {   // a row of round treetops, each its own size, height and green, standing a little in front of or behind its neighbours (only their near halves: nobody sees the rest). leafy: near enough to see it's a tree, so its crown is a heap of smaller ones
+      const dome = (R, w, h, u, v) => new T.SphereGeometry(1, sg(u, 5), sg(v, 4), Math.PI * .02, Math.PI * .96, 0, Math.PI * .8).scale(R * w, R * h, R * .75);
+      if (L < 1) { gap *= 1.6; r *= 1.3; }   // (the phone's: fewer, a little bigger)
+      for (let x = xa, i = 0; x < xb; i++) { const h = k => hsh(i, seed, k, 57), R = r * (.72 + h(1) * .62), Y0 = y + (h(5) - .5) * 2 * jy, Z0 = z + (h(6) - .5) * 1.1, ci = Math.floor(h(4) * cols.length), w = 1.05 + h(2) * .5;
+        if (leafy) for (let k = L < 1 ? 4 : 0; k < 6; k++) { const a = [2.7, 2, 1.25, .5, 3.3, -.2][k] + (h(20 + k) - .5) * .5, d = k < 4 ? .74 : .66, q = R * (.44 + h(30 + k) * .16);
+          mesh(lumpify(dome(q, 1.15, .95, 8, 6), q * .14, 2 / q, seed + i * 7 + k), cols[(ci + (k & 1)) % cols.length], x + Math.cos(a) * R * d * w, Y0 + Math.sin(a) * R * d * .8, Z0 + (k < 4 ? .15 : R * .3), null, false); }
+        mesh(lumpify(dome(R * (leafy ? .92 : 1), w, .72 + h(3) * .4, 9, 6), R * .16, 1.5 / R, seed + i * 3), cols[ci], x, Y0, Z0, null, false); x += gap * (.7 + h(7) * .6); } }
     // the rainforest's own (buildLevel's: sierra palms, tree ferns, flamboyanes, the mogotes far off), in clay
     function frondGeo(len, wid, droop, th = .04) {   // a long leaf arching over and down from its foot
       const g = leafGeo(len, wid, th), p = g.attributes.position;
@@ -228,7 +236,7 @@ window.BerryClayRoom = (function () {
       const pts = [[x - w / 2, base]]; for (let i = 0; i <= 24; i++) { const t = i / 24, a = t * Math.PI, sx = -Math.cos(a), k = Math.pow(Math.sin(a), .35);
         pts.push([x + sx * w / 2 * (.9 + .1 * k), base + h * k + vn(t * 6, seed, 0, 9) * .4]); } pts.push([x + w / 2, base]); return pts; }
     function trunkSil(x, base, h, r, seed) { const w = vn(seed, 0, 0, 3) * r * .4; return [[x - r * 1.5, base], [x - r * .9, base + .6], [x - r * .7 + w, base + h], [x + r * .7 + w, base + h], [x + r * .9, base + .6], [x + r * 1.5, base]]; }
-    return { W, L, sg, hex, weld, lumpify, rbox, step, mesh, grassSlab, soilFace, pebble, root, earthRows, flower, clover, berry, bush, trunk, tree, leafGeo, leaf, bamboo, rope, cutout, blobLine, treeSil, cloud, fTrunk, fern, vine, hangLine, trunkSil, slope, palm, palm2, treeFern, flamboyan, mogote };
+    return { W, L, sg, hex, weld, lumpify, rbox, step, mesh, grassSlab, soilFace, pebble, root, earthRows, flower, clover, berry, bush, trunk, tree, leafGeo, leaf, bamboo, rope, cutout, blobLine, treeSil, cloud, fTrunk, fern, vine, hangLine, trunkSil, slope, crownRow, palm, palm2, treeFern, flamboyan, mogote };
   }
 
   // ── baking: plain shapes (position + normal, indexed), gathered by colour and whether they cast; then one mesh each, its material shared and kept
@@ -321,6 +329,21 @@ window.BerryClayRoom = (function () {
     return meshes(T, o, gather(T, K.W), "clayRoom");
   }
 
+  // ── DEEP BACKGROUNDS (Starky, 2026-12-24: "it looks almost like a wall of green in the background, which feels unnatural"; ?flatback: as they were).
+  // hillAt: a hillside's height at (x, z), from a low lip behind the path back and up to the far woods' floor (bt), knolls and hollows all over it (wx: where the room
+  // lies in the world, so rooms side by side meet). hillside: its ground, one piece, sunlit yellow greens on the knolls, cooler and darker in the hollows, hazier far back
+  const hillAt = (lip, bt, wx = 0) => (x, z) => { const t = Math.max(0, Math.min(1, (-10.3 - z) / 18.5)), X0 = x + wx, roll = fbm(X0 * .105, z * .15, 3.7, 71, 2) * 4.6 + Math.sin(X0 * .21 + z * .33) * .55;
+    return Math.max(1.35 + t * 1.2, lip + .25 + (bt - lip - .25) * Math.pow(t, 1.25) + roll * Math.sin(Math.PI * Math.pow(t, .72)) * .62); };
+  const HILL_C = ["#2f7f3c", "#4a9d40", "#6fb648", "#7fb684"];
+  function hillside(T, o, xa, xb, z0, z1, yAt, wx = 0) {
+    const dn = o.lod ?? 1, nx = Math.max(24, Math.round((xb - xa) * 1.15 * dn)), nz = Math.max(9, Math.round(24 * dn)), g = new T.PlaneGeometry(1, 1, nx, nz), p = g.attributes.position, c = new Float32Array(p.count * 3), col = new T.Color(), C = HILL_C.map(k => new T.Color(k)), c01 = v => Math.max(0, Math.min(1, v));
+    for (let i = 0; i < p.count; i++) { const x = xa + (p.getX(i) + .5) * (xb - xa), z = z0 + (z1 - z0) * Math.pow(.5 + p.getY(i), 1.3); p.setXYZ(i, x, yAt(x, z) + fbm((x + wx) * .9, z * .9, 0, 33, 2) * .16, z); }
+    g.computeVertexNormals();
+    for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i), up = p.getY(i) - (yAt(x - 2.2, z) + yAt(x + 2.2, z) + yAt(x, z - 2.2) + yAt(x, z + 2.2)) / 4, k = c01(.45 + up * .85 + fbm((x + wx) * .5, z * .5, 9, 35, 2) * .45), t = c01((z0 - z) / (z0 - z1));
+      if (k < .5) col.copy(C[0]).lerp(C[1], k * 2); else col.copy(C[1]).lerp(C[2], k * 2 - 1); col.lerp(C[3], t * t * .6); c[i * 3] = col.r; c[i * 3 + 1] = col.g; c[i * 3 + 2] = col.b; }
+    g.setAttribute("color", new T.BufferAttribute(c, 3)); g.deleteAttribute("uv"); g.computeBoundingSphere();
+    const m = new T.Mesh(g, matV(o.toon)); m.name = "clayHillside"; m.userData.keepMat = true; m.layers.enable(o.layer ?? 7); return m; }
+
   // ── a Berry Woods room in clay. o: { W (its width, units), top(x) (the floor's top, or null over a pit), gaps [[a, b]], steps [x] (sheer ones), plats
   // [{ xa, xb, top, kind }], ceils [{ xa, xb, y }] (the land overhead: its underside), bgY (the woods round about: their ground), FB (the floor's underside),
   // row ("A".."D"), seed, trees (no tree of its own where the room has a great one) } → [near, far]: two groups for the room's objs (the sky's the game's own, flat: SKY)
@@ -408,7 +431,10 @@ window.BerryClayRoom = (function () {
     const bambooAt = (x, y, z, i, far = true) => { const k = i % 3, w = .95 + Hw(i, 16) * .15; stamp(near, proto(T, far ? oF : o, "bamboo" + k, Q => Q.bamboo(0, 0, 0, 16, .42, 41 + k * 3, 0)), at(x, y, z, 0, Hw(i, 14) * 6, (Hw(i, 15) - .5) * .07, w, 1, w)); };
     const up = o.row === "A" ? .05 : .55, bank = o.tops ? [] : runs.map(([a, b], i) => [i ? a : xL - 14, i < runs.length - 1 ? b : xR + 14]);   // (o.tops: up in the trees over the drop, BB2: no bank of land behind the path)
     if (KK) bank.forEach(([a0, b0], i) => { const [a, b] = inK([a0, b0]); if (b - a < .3) return; const [ra, rb] = runs[i], bend = x => topIn(x, ra, rb) + up - .3, cl = i > 0 && a > kL + .01, cr = i < bank.length - 1 && b < kR - .01, a1 = cl ? a + .5 : a, b1 = cr ? b - .5 : b;   // (the kit's bank: its back as high as the old one's; an end at a pit or a step closed with the old one's)
-      kitRun(a1, b1, (cx, sx) => kitPut(KK.bank, cx, 0, 0, sx, { bend })); if (cl) K.grassSlab(a, a1 + .1, 0, -9.5, -3.25, .5, 9, true, x => bend(x) + .3); if (cr) K.grassSlab(b1 - .1, b, 0, -9.5, -3.25, .5, 9, true, x => bend(x) + .3); });
+      kitRun(a1, b1, (cx, sx) => kitPut(KK.bank, cx, 0, 0, sx, { bend })); if (cl) K.grassSlab(a, a1 + .1, 0, -9.5, -3.25, .5, 9, true, x => bend(x) + .3); if (cr) K.grassSlab(b1 - .1, b, 0, -9.5, -3.25, .5, 9, true, x => bend(x) + .3);
+      if (o.deep !== false) { const lo = (j, x) => bank[j] ? topIn(x, runs[j][0], runs[j][1]) : 1e9;   // (at a sheer step the higher bank's end stands on earth: its grass stuck out over the lower ground like a log in the air)
+        const foot = (x0, x1, y) => K.grassSlab(x0, x1, y - .06, -9.4, -2.3, .5, 27, true);   // (and the lower ground runs on in under its foot: a slit of sky showed there)
+        if (cr && bank[i + 1][0] - b < .3 && lo(i + 1, b) < bend(b) - .8) { foot(b - .8, b + 1.8, lo(i + 1, b)); soil(b - 1.2, b - .06, bend, lo(i + 1, b) - 2, -3.35, 6, 700, { roots: false }); } if (cl && a - bank[i - 1][1] < .3 && lo(i - 1, a) < bend(a) - .8) { foot(a - 1.8, a + .8, lo(i - 1, a)); soil(a + .06, a + 1.2, bend, lo(i - 1, a) - 2, -3.35, 6, 701, { roots: false }); } } });
     else bank.forEach(([a, b], i) => { const [ra, rb] = runs[i]; K.grassSlab(a, b, 0, -9.5, -3.25, .5, 9, true, x => topIn(x, ra, rb) + up); });
     const bankAt = x => { for (let i = 0; i < bank.length; i++) if (x >= bank[i][0] && x <= bank[i][1]) return topIn(x, runs[i][0], runs[i][1]) + up; return null; };
     if (!KK || PK) along(xL - 6, xR + 6, o.row === "A" ? 11 : 6.2, 2.6, 5, (x, i) => { const y = bankAt(x); if (y !== null) bigBush(x, y - .05, -4.3 - Hw(i, 6) * .3, i, (o.row === "A" ? .8 : 1.05) + Hw(i, 7) * .3); });
@@ -430,20 +456,25 @@ window.BerryClayRoom = (function () {
       else stamp(near, flamP(i & 1), at(x, y - .1, z, 0, (Hw(i, k, 705) - .5) * .5, 0, .85 + Hw(i, k, 706) * .3), null, true); };
     const frontTrunks = (z0, zr) => along(xL - 8, xR + 8, 9, 7, 620, (x, i) => { const y = bankAt(x); if (y === null || Hw(i, 621) < .2) return; const z = z0 - Hw(i, 622) * zr;
       if (Hw(i, 624) < .72) trunkAt(x, y - .35, z, .5 + Hw(i, 623) * .28, i, BARK[i % 4]); else stamp(near, palmP(m3(i), false), at(x, y - .2, z, 0, Hw(i, 625) * 6.28, 0, 1.05)); });
-    if (o.bgY > 1) { const bt = o.bgY, lip = Math.min(bt - .5, 1.5), zS = -16.5, slopeY = z => { const t = Math.max(0, Math.min(1, (-9.55 - z) / (-9.55 - zS))); return lip + (bt - lip) * t * t * (3 - 2 * t); };
+    let hill = null;
+    if (o.bgY > 1) { const bt = o.bgY, lip = Math.min(bt - .5, 1.5), zS = -16.5, deepB = o.deep !== false,
+        // (deep: a hillside rolling back to the far woods, knolls and hollows all over it, not one straight bank as high as the screen's middle)
+        hillY = hillAt(lip, bt, WXo),
+        slopeY = (z, x) => { if (deepB) return hillY(x, z); const t = Math.max(0, Math.min(1, (-9.55 - z) / (-9.55 - zS))); return lip + (bt - lip) * t * t * (3 - 2 * t); }, zD = deepB ? 2.1 : 1;
       // (the ravine: a low lip of earth behind the path, hung with leaves; from it a green bank rising back to the woods' floor, ferns, bushes and trees all up it)
       if (!KK) { soil(xL - 26, xR + 26, () => lip, -1, -9.6, 3, 500, { far: true, deep: 2, sparse: true, roots: false, bands: [[.9, .4, P.soilL]] });
       K.grassSlab(xL - 26, xR + 26, lip, -10.6, -9.5, .4, 18, true);
-      K.slope(xL - 26, xR + 26, -10.5, zS, lip - .05, bt, 17, "#49aa45"); }
-      else { const L0 = 1.7; kitRun(xL - 26, xR + 26, (cx, sx) => kitPut(KK.ravine, cx, 0, 0, sx, { lift: [L0, Math.max(.05, (bt - L0) / (7.5 - L0))] })); }   // (the kit's wall: its lip as made, its bank up to the woods' floor here)
-      K.grassSlab(xL - 26, xR + 26, bt, -32, zS + .2, .5, 19, true);
+      if (!deepB) K.slope(xL - 26, xR + 26, -10.5, zS, lip - .05, bt, 17, "#49aa45"); }
+      else { const L0 = 1.7; kitRun(xL - 26, xR + 26, (cx, sx) => kitPut(KK.ravine, cx, 0, 0, sx, { lift: [L0, deepB ? .02 : Math.max(.05, (bt - L0) / (7.5 - L0))] })); }   // (the kit's wall: its lip as made, its bank up to the woods' floor here)
+      if (deepB && o.row === "D") o.gaps.forEach(([a, b]) => soil(a - 18, b + 18, () => .1, -13, -9.75, 1.5, 710, { far: true, nc: true, roots: false, deep: 4 }));   // (the bottom row has no room under it: earth behind a pond (D2), where a strip of sky showed between the bank and the water)
+      if (deepB) hill = hillside(T, o, xL - 22, xR + 22, -10.2, -33, hillY, WXo); else K.grassSlab(xL - 26, xR + 26, bt, -32, zS + .2, .5, 19, true);
       if (!KK || PK) {   // (with the ground kit: its wall and bank bare, for the plants' kit: big leaves, ferns, bushes, trees)
       along(xL - 22, xR + 22, 1.5, 1.4, 600, (x, i) => { if (Hw(i, 601) < .35) return; stamp(near, leafP(i % 3), at(x, lip - .35 - Hw(i, 602) * (lip + .3) * .7, -9.42, -.3, 0, Math.PI + (Hw(i, 605) - .5) * 1.7, .9 + Hw(i, 606) * .8), null, true); });
       along(xL - 18, xR + 18, 2.4, 2.2, 609, (x, i) => stamp(near, fernP(i & 1), at(x, lip - .05, -10.1, 0, (Hw(i, 610) - .5) * .6, 0, 1.1 + Hw(i, 611) * .5), null, true));
-      along(xL - 20, xR + 20, 1.6, 1.6, 612, (x, i) => { const z = -11 - Hw(i, 613) * 5; stamp(near, fernP(i & 1), at(x, slopeY(z) - .1, z, 0, (Hw(i, 614) - .5) * .8, 0, 1.2 + Hw(i, 615) * .7), null, true); });
-      along(xL - 16, xR + 16, 4.2, 3.4, 31, (x, i) => { const z = -11.2 - Hw(i, 32) * 4.5; bigBush(x, slopeY(z) - .1, z, i + 40, .9 + Hw(i, 33) * .35, true); });
-      along(xL - 16, xR + 16, 3.6, 3.2, 630, (x, i) => { const z = -11.6 - Hw(i, 631) * 4.4; treeAt(x, slopeY(z), z, i, 1); });
-      along(xL - 24, xR + 24, 3.2, 2.8, 650, (x, i) => trunkAt(x, bt - .15, -18 - Hw(i, 651) * 4, .36 + Hw(i, 652) * .16, i + 1, BARKF, true));
+      along(xL - 20, xR + 20, 1.6, 1.6, 612, (x, i) => { const z = -11 - Hw(i, 613) * 5 * zD; stamp(near, fernP(i & 1), at(x, slopeY(z, x) - .1, z, 0, (Hw(i, 614) - .5) * .8, 0, 1.2 + Hw(i, 615) * .7), null, true); });
+      along(xL - 16, xR + 16, deepB ? 2.1 : 4.2, deepB ? 2.2 : 3.4, 31, (x, i) => { const z = -11.2 - Hw(i, 32) * 4.5 * (deepB ? 2.8 : 1); bigBush(x, slopeY(z, x) - .1, z, i + 40, .9 + Hw(i, 33) * .35, true); });
+      along(xL - 16, xR + 16, 3.6, 3.2, 630, (x, i) => { const z = -11.6 - Hw(i, 631) * 4.4 * zD; treeAt(x, slopeY(z, x) - (deepB ? .15 : 0), z, i, 1); });
+      along(xL - 24, xR + 24, 3.2, 2.8, 650, (x, i) => { const z = -18 - Hw(i, 651) * 4 * zD; trunkAt(x, (deepB ? hillY(x, z) : bt) - .15, z, .36 + Hw(i, 652) * .16, i + 1, BARKF, true); });
       frontTrunks(-7.7, 1.1); }
     } else if (o.row === "A" || o.tops) {   // (up in the treetops: palm crowns and tree ferns standing up out of the canopy below, behind the path)
       const ty = o.tops ? o.fy ?? 0 : 0;   // (BB2's: its treetops lower, the floor BD under the rest)
@@ -503,8 +534,10 @@ window.BerryClayRoom = (function () {
     const kept = (parts, grp) => vcOf(T, o, parts).forEach(({ cast, geo }) => { const m = new T.Mesh(geo, matV(o.toon)); m.userData.keepMat = m.userData.keepGeo = true; if (cast) m.layers.enable(o.layer ?? 7); grp.add(m); });
     const cloudG = new T.Group(); cloudG.position.y = o.row === "A" ? -8 : o.tops ? -8 + (o.fy ?? 0) : 0; farG.add(cloudG);   // (up in the treetops the camera's higher: the clouds down into sight)
     kept(proto(T, o, "clouds" + ks, Q => { for (let x = bx0 + 4, i = 0; x < bx1; x += 15 + hsh(i, 1, 1, 8) * 6, i++) Q.cloud(x, 17.5 + hsh(i, 2, 2, 8) * 5, -30, 1.8 + hsh(i, 3, 3, 8) * .9); }), cloudG);
-    const tops = o.row !== "A" && !o.tops ? null : proto(T, o, "tops" + ks, Q => {   // (the treetops' far view: the mogotes standing up out of the forest, the hills' layers in front)
+    const tops = o.row !== "A" && !o.tops ? null : proto(T, o, "tops" + (o.deep !== false ? "d" : "") + ks, Q => { const DB = o.deep !== false;   // (the treetops' far view: the mogotes standing up out of the forest, the hills' layers in front)
       for (let x = bx0 + 6, i = 0; x < bx1; x += 13 + hsh(i, 11, 11, 8) * 9, i++) Q.cutout(Q.mogote(x, -8, 9 + hsh(i, 12, 12, 8) * 6, 13 + hsh(i, 13, 13, 8) * 6, i), .5, i % 2 ? "#a3cfaa" : "#97c8a0", -40 + hsh(i, 14, 14, 8) * 2);
+      if (DB) { [[3.4, -32, 2.6, ["#93c6a0", "#8abf9b", "#9fcda6"]], [1.7, -28.5, 2.5, ["#78b586", "#82bd88", "#6cab7d"]], [0, -25, 2.4, ["#5fa36c", "#6dae70", "#559a66"]], [-1.7, -21.5, 2.2, ["#4a9259", "#5a9f5c", "#418851"]], [-3.2, -18, 2.1, ["#3b824a", "#4a914e", "#347846"]]]
+          .forEach(([y, z, r, cols], i) => { Q.cutout(Q.blobLine(bx0, bx1, -8 - i, y - .9, Math.round((bx1 - bx0) * .12), 3 + i), .4, cols[2], z - .9); Q.crownRow(bx0 + (i % 2) * 1.4, bx1, y, z, r, 3.3, cols, 71 + i * 5, .9, i > 2 && (o.lod ?? 1) >= 1); }); return; }
       Q.cutout(Q.blobLine(bx0, bx1, -8, 4.2, Math.round((bx1 - bx0) * .098), 3), .5, "#8fd0a8", -26);
       Q.cutout(Q.blobLine(bx0 + 6, bx1 - 6, -8, 2.4, Math.round((bx1 - bx0 - 12) * .1375), 7), .55, "#5daf73", -18);
       Q.cutout(Q.blobLine(bx0 + 12, bx1 - 12, -8, .9, Math.round((bx1 - bx0 - 24) * .19), 11), .6, "#3f9a52", -11.5); });
@@ -512,10 +545,16 @@ window.BerryClayRoom = (function () {
     const crownSil = (cx, cy, rx, ry, sd) => { const lob = 4 + Math.floor(hsh(sd, 1, 1, 8) * 4), ph = hsh(sd, 2, 2, 8) * 6.28, pts = [];   // (one tree's crown seen from the side: round, lobed all round its edge)
       for (let k = 0; k < 32; k++) { const a = k / 32 * Math.PI * 2, w = .84 + .18 * Math.pow(Math.abs(Math.sin(a * lob / 2 + ph)), .5) + (hsh(sd, k, 3, 8) - .5) * .05; pts.push([cx + Math.cos(a) * rx * w, cy + Math.sin(a) * ry * w]); } return pts; };
     const SHAPE = [[1, 1], [1.55, .7], [.78, 1.25], [1.25, .92], [1.05, .8]];   // (round; spread wide and flat, a ceiba's; tall, a mango's; broad; low)
-    const woods = o.row === "A" || o.tops ? null : proto(T, o, "woods" + ks + "f" + fl, Q => {   // (the far woods: pressed trunks two layers deep, hazier as they go, each its own crown)
+    const DB = o.deep !== false, dk = DB ? "d" : "";
+    const woods = o.row === "A" || o.tops ? null : proto(T, o, "woods" + dk + ks + "f" + fl, Q => {   // (the far woods: pressed trunks two layers deep, hazier as they go, each its own crown)
+      if (DB) {   // (a wooded hill rising away behind the trunks: treetops over treetops, row on row, darker and greener near, paler and bluer far, its skyline up and down; behind them only shade, so a gap is more woods)
+        Q.cutout(Q.blobLine(bx0, bx1, -8, fl + 9.4, Math.round((bx1 - bx0) * .12), 27), .4, "#5f9a72", -42.5);
+        [[11.6, -41.5, 2.5, ["#8fbd9a", "#86b795", "#9ac6a0"]], [9.2, -40.4, 2.5, ["#76ae84", "#80b586", "#6ba67c"]], [6.8, -39.3, 2.4, ["#62a070", "#6fac74", "#589768"]], [4.4, -38.2, 2.4, ["#4f9160", "#5f9f62", "#478858"]], [2, -37.1, 2.3, ["#3f8152", "#4d9056", "#38784c"]], [-.2, -36, 2.1, ["#33724a", "#3f8150"]]]
+          .forEach(([y, z, r, cols], i) => Q.crownRow(bx0 + (i % 2) * 1.4, bx1, fl + y - 1.2, z, r, 2.9, cols, 41 + i * 5, i ? .75 : 1.5)); } else {
       Q.cutout(Q.blobLine(bx0, bx1, -8, 1.6, Math.round((bx1 - bx0) * .09), 3), .5, "#a8cdae", -36);
       Q.cutout(Q.blobLine(bx0, bx1, -8, fl + 13, Math.round((bx1 - bx0) * .2), 27), .4, "#a2cdab", -39.5);   // (and further off, paler, higher: a thin strip of sky over it from the usual height, little more from up high)
       Q.cutout(Q.blobLine(bx0, bx1, -8, fl + 10.6, Math.round((bx1 - bx0) * .24), 25), .4, "#8fc299", -37.5);   // (the woods deeper in, behind the hills: hazy green from them up near the top, so between the crowns and under them it's more woods, not sky (B4's, the camera up high); the sky only over it)
+      }
       const layer = (x0, gap, rnd, salt, tz, trR, trC, cols, big) => { for (let x = x0, i = 0; x < bx1; x += gap + hsh(i, salt, salt, 8) * rnd, i++) { const h = k => hsh(i, salt + k, salt + k, 8), z = tz + h(1);
         if (h(2) < .28) { const S3 = SHAPE[Math.floor(h(10) * SHAPE.length)], R3 = big * (1.3 + h(11) * .8), cy3 = fl + 13.5 + h(12) * 3.5;   // (now and then a tall one, its crown up over the rest: in sight only when the camera's up high, C3's raised start, where you saw past them into the sky. The user, 2026-11-09: "in places like this though, there should be less blue sky")
           Q.cutout(Q.trunkSil(x, -8, cy3 + 8, trR + h(3) * trR * .5, i + salt), .3, trC, z); Q.cutout(crownSil(x + (h(7) - .5) * .8, cy3 + R3 * S3[1] * .35, R3 * S3[0], R3 * S3[1], i * 7 + salt + 3), .55, cols[Math.floor(h(13) * cols.length)], z + .25 + h(9) * .3); continue; }
@@ -525,13 +564,16 @@ window.BerryClayRoom = (function () {
       layer(bx0 + 1, 3.2, 3.4, 4, -32, .3, "#c2d3b8", ["#6cb470", "#7dbb6c", "#62ab7a", "#88c47e", "#5aa565"], 1.45);   // (each tree its own crown now, every shape and size and green, gaps between them: one long band of them looked like a ledge you could walk along. The user, 2026-11-09: "the tree canopies should be spread out though and more variety. now it looks like a lump you could theoretically walk on"; before that, "for backgrounds, I can see too much sky. the trees look better in the background but use more green and sky only towards the very top")
       layer(bx0 + 2.5, 4, 3.6, 30, -26.5, .4, "#b2c3a2", ["#55a35c", "#4a9a50", "#6aaf55", "#3f9258", "#78b45a", "#5c9e48"], 1.35); });
     const hillG = new T.Group(); hillG.name = "clayHills"; hillG.position.y = o.row === "A" ? -5 : o.tops ? -9 + (o.fy ?? 0) : o.bgY; kept(woods || tops, hillG); farG.add(hillG);   // (BB2 the treetops' far view too, down with its floor and on down under it, its far forest well under the path: no trunks standing on far-off land)
-    if (o.row === "A") { const cg = proto(T, o, "canopy" + ks, Q => { Q.cutout(Q.blobLine(bx0, bx1, -14, -3.2, Math.round((bx1 - bx0) * .16), 17), .7, "#4fae5a", -9);
+    if (o.row === "A") { const cg = proto(T, o, "canopy" + (o.deep !== false ? "d" : "") + ks, Q => {
+      if (o.deep !== false) { [[-3.6, -13.2, 1.9, ["#3f8f4c", "#4d9d50", "#357f46"]], [-4.6, -10.4, 1.8, ["#378545", "#45944a", "#2f783f"]], [-5.7, -7.6, 1.7, ["#2f7a3e", "#3c8a44", "#296c38"]]]
+          .forEach(([y, z, r, cols], i) => { Q.cutout(Q.blobLine(bx0, bx1, -15, y - .8, Math.round((bx1 - bx0) * .16), 17 + i), .4, cols[2], z - .8); Q.crownRow(bx0 + 10 + (i % 2) * 1.1, bx1 - 10, y, z, r, 3.1, cols, 111 + i * 5, .7, true); }); return; }
+      Q.cutout(Q.blobLine(bx0, bx1, -14, -3.2, Math.round((bx1 - bx0) * .16), 17), .7, "#4fae5a", -9);
       Q.cutout(Q.blobLine(bx0 + 4, bx1 - 4, -14, -4.6, Math.round((bx1 - bx0) * .2), 19), .7, "#3a9a4c", -6); });   // (the treetops' crowns, below)
       kept(cg, farG); }
     const kitFill = !PK ? null : { items: FILL, build: cap => { const B = new Map(); let n = 0, cut = 0;   // (trees first, then bushes, then the small ones, each pass thinned evenly along the room till the budget's met)
       FILL.slice().sort((a, b) => a.pri - b.pri || a.h - b.h).forEach(it => { if (n + it.n > cap) { cut++; return; } n += it.n; kitLay(T, B, it.parts, it.m4, it.op); });
       const g = meshes(T, o, B, "clayKitFill"); g.userData.clayDone = true; g.userData.tris = n; g.userData.cut = cut; g.userData.of = FILL.length; return g; } };
-    return [meshes(T, o, near, "clayNear"), farG, kitFill];
+    const nearG = meshes(T, o, near, "clayNear"); if (hill) nearG.add(hill); return [nearG, farG, kitFill];
   }
 
   // ── CLAYIFY (the user, 2026-11-09: "let's build the full game like this"): any piece the game builds (a world's builder, a room's set pieces, a cutscene's set)
@@ -720,5 +762,5 @@ window.BerryClayRoom = (function () {
     const g = new T.Group(); vcOf(T, o, proto(T, o, key, Q => Q.palm2(h, ln, !!p.royal, !!p.coco, 200 + ((p.seed ?? 0) % 3) * 7))).forEach(({ cast, geo }) => {
       const m = new T.Mesh(geo, matVs(o.toon, 2)); m.userData.keepMat = m.userData.keepGeo = m.userData.clayDone = true; if (cast) m.layers.enable(o.layer ?? 7); g.add(m); });
     return g; }
-  return { build, dress, SKY, clayify, budget, clouds, palm, kitBeach, kitLay, meshes };
+  return { build, dress, SKY, clayify, budget, clouds, palm, kitBeach, kitLay, meshes, hillAt, hillside };
 })();
