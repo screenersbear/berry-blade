@@ -7,9 +7,26 @@ window.BerryLevelKit = (function () {
   function group(T, o, items, name) {                 // items → one group, done (the clay pass skips it)
     const B = new Map(); items.forEach(it => it && it.parts && window.BerryClayRoom.kitLay(T, B, it.parts, it.m4, it.op || {}));
     const g = window.BerryClayRoom.meshes(T, o, B, name); g.userData.clayDone = true; g.traverse(m => { m.userData.clayDone = true; }); return g; }
+  // An end piece's edge brought to the middle piece's where they meet. The kit's ends and middles were made a little apart (up to .1), so a crack stood open at
+  // every join and you saw the sky through it (the stone tables on the beach, 2026-12-24: Starky, "some of the connections between things have been off"). Each
+  // vertex on the end's edge goes to its nearest on the middle's, the end's own shape easing back over .35 from there. Made once for each pair; ?oldseams: as made
+  const FITS = new Map(), FIT = !/[?&]oldseams(&|$)/.test(location.search);
+  function fit(T, end, mid, xm, xe = 0) {             // (end: its joining edge at xe; mid: at xm)
+    if (!FIT || !end || !mid) return end; let F = FITS.get(end); if (!F) FITS.set(end, F = new Map()); const key = mid; if (F.has(key)) return F.get(key);
+    const ring = (geo, x) => { const p = geo.attributes.position, n = geo.attributes.normal, L = []; for (let i = 0; i < p.count; i++) if (Math.abs(p.getX(i) - x) < .012) L.push([p.getX(i) - x, p.getY(i), p.getZ(i), n.getX(i), n.getY(i), n.getZ(i)]); return L; };
+    const res = end.map(q => { const M = mid.filter(m => m.col === q.col).flatMap(m => ring(m.geo, xm)), E = ring(q.geo, xe); if (!M.length || !E.length) return q;
+      const to = E.map(e => { let b = null, bd = .16; for (const m of M) { const d = Math.hypot(m[1] - e[1], m[2] - e[2]) + .02 * (1 - (m[3] * e[3] + m[4] * e[4] + m[5] * e[5])); if (d < bd) { bd = d; b = m; } } return b; });   // (of two at one place, the one that faces its way)
+      const geo = q.geo.clone(), p = geo.attributes.position, n = geo.attributes.normal;
+      for (let i = 0; i < p.count; i++) { const x = p.getX(i) - xe, y = p.getY(i), z = p.getZ(i), k = Math.max(0, 1 - Math.abs(x) / .35); if (!k) continue; let b = -1, bd = 1e9;
+        for (let j = 0; j < E.length; j++) { if (!to[j]) continue; const d = Math.hypot(E[j][1] - y, E[j][2] - z) + .001 * (1 - (E[j][3] * n.getX(i) + E[j][4] * n.getY(i) + E[j][5] * n.getZ(i))); if (d < bd) { bd = d; b = j; } } if (b < 0) continue;
+        const e = E[b], m = to[b], on = Math.abs(x) < .012, w = on ? 1 : k * k * (3 - 2 * k); if (on && bd > .01) continue;
+        p.setXYZ(i, xe + (on ? m[0] : x), y + (m[1] - e[1]) * w, z + (m[2] - e[2]) * w); if (on) n.setXYZ(i, m[3], m[4], m[5]); }
+      return Object.assign({}, q, { geo }); });
+    F.set(key, res); return res; }
   function run(T, out, xa, xb, y, z, l, mid, r, el, er, ml, o = {}) {   // a left end, middles stretched to fit, a right end; mid: parts, or i → parts (o: sz, op)
     const w = xb - xa; let k = 1, inner = w - el - er; if (inner < ml * .5) { k = w / (el + er + ml * .5); inner = ml * .5 * k; }   // (too short for a middle: all of it squeezed)
     const n = Math.max(1, Math.round(inner / (ml * k))), sm = inner / (n * ml), sz = o.sz ?? 1, op = o.op;
+    const m0 = typeof mid === "function" ? mid(0) : mid, m1 = typeof mid === "function" ? mid(n - 1) : mid; if (l) l = fit(T, l, m0, -ml / 2); if (r) r = fit(T, r, m1, ml / 2);
     if (l) out.push({ parts: l, m4: at(T, xa + el * k, y, z, { sx: k, sz }), op });
     for (let i = 0; i < n; i++) { const p = typeof mid === "function" ? mid(i) : mid; out.push({ parts: p, m4: at(T, xa + el * k + (i + .5) * ml * sm, y, z, { sx: sm, sz }), op }); }
     if (r) out.push({ parts: r, m4: at(T, xb - er * k, y, z, { sx: k, sz }), op });
@@ -50,7 +67,7 @@ window.BerryLevelKit = (function () {
     let y = base; if (foot) { out.push({ parts: C.foot, m4: at(T, x, base, z, { s: k }) }); y += 11 * k; }
     const len = Math.max(0, top - y), n = Math.max(1, Math.ceil(len / (11 * k) - .25)), sy = len / (n * 11);
     for (let i = 0; i < n && len > .5; i++) out.push({ parts: C.trunk, m4: at(T, x, y + i * 11 * sy, z, { sx: k, sy, sz: k }) });
-    if (P.crown !== false) { const ck = k * Math.min(1.4, P.crownK ?? 1); out.push({ parts: C.crown, m4: at(T, x, top, z, { s: ck }), op: P.bloom ? { recol: { BloomP: P.bloom, BloomO: P.bloom } } : null }); }
+    if (P.crown !== false) { const ck = k * Math.min(1.4, P.crownK ?? 1); out.push({ parts: C.crown, m4: at(T, x, top, z, { s: ck }), op: { recol: P.bloom ? { BloomP: P.bloom, BloomO: P.bloom } : null, neck: FIT && ck !== k ? [k / ck, 4] : null } }); }
     return out; }
   function leaner(T, K, out, P, x, gy, z) {          // the leaning tree: each row's part 2.6 further east every 11 up
     const L = K.leaner, part = P.part, sec = y => ({ parts: L.section, m4: at(T, x + (y - gy) * 2.6 / 11, y, z) });
@@ -65,7 +82,7 @@ window.BerryLevelKit = (function () {
     out.push({ parts: L.trunk, m4: at(T, x, b0, z, { sy }) }); out.push({ parts: L.trunk, m4: at(T, x, b0 + 11 * sy, z, { sy }) });
     if (P.part === "crown") out.push({ parts: L.crown, m4: at(T, x, b1 - .2, z) }); return out; }
   function willow(T, K, out, P, x, gy, z) { const sx = (P.spread ?? 7.5) / 12.5, sy = (P.h ?? 9) / 7.4;
-    out.push({ parts: K.willow.tree, m4: at(T, x, gy, z, { sx, sy, sz: sx }) }); out.push({ parts: K.willow.shade, m4: at(T, x, gy + .03, .2, { sx, sz: Math.min(1, sx) }), op: { nc: true } }); return out; }
+    out.push({ parts: K.willow.tree, m4: at(T, x, gy, z, { sx, sy, sz: sx }) }); out.push({ parts: K.willow.shade, m4: at(T, x, gy + .03, FIT ? -.41 : .2, { sx, sz: Math.min(FIT ? .59 : 1, sx) }), op: { nc: true } }); return out; }   // (its shade kept on the flat of the turf: not out over the lip)
   function maga(T, K, out, P, x, gy, z) { out.push({ parts: K.maga.tree, m4: at(T, x, gy, z, { s: (P.h ?? 4.2) / 4.2 }) }); return out; }
   function stand(T, K, out, x0, x1, top, gy) {        // B8's stand: bays of posts and braces under the bridge, stretched down to the ground
     const n = Math.max(1, Math.round((x1 - x0) / 4.25)), sx = (x1 - x0) / (n * 4.25), sy = Math.max(.3, (top - gy) / 3.5);
@@ -87,7 +104,7 @@ window.BerryLevelKit = (function () {
       for (let j = 0; j <= n; j++) xs.push(xa + .3 + (w - .6) * j / n); posts(T, W, out, xs, [-.9, .9], top, g); xs.forEach(px => out.push({ parts: W.beam, m4: at(T, px, top - .38, 0) })); }
     else if (kind === "tee" && W) { planks(T, W, out, xa, xb, top); posts(T, W, out, [cx], [0], top, g, true);
       [-1, 1].forEach(sd => out.push({ parts: W.brace, m4: at(T, cx + sd * .3, top - 1.15, .25, { rz: sd > 0 ? .62 : Math.PI - .62, sx: .8 }) })); }
-    else if (kind === "shelf" && K.shelf) { out.push({ parts: K.shelf.root, m4: at(T, xa, top, 0) }); tile(T, out, xa + 2, xb - 1.2, top, 0, K.shelf.m, 2); out.push({ parts: K.shelf.e, m4: at(T, xb - 1.2, top, 0) }); }
+    else if (kind === "shelf" && K.shelf) { out.push({ parts: fit(T, K.shelf.root, K.shelf.m, -1, 2), m4: at(T, xa, top, 0) }); tile(T, out, xa + 2, xb - 1.2, top, 0, K.shelf.m, 2); out.push({ parts: fit(T, K.shelf.e, K.shelf.m, 1), m4: at(T, xb - 1.2, top, 0) }); }
     else if (kind === "tower" && K.tower && W) { const Tw = K.tower, gy = g(cx), hh = top - gy, x0 = xa, x1 = xb;
       out.push({ parts: Tw.deck, m4: at(T, cx, top, -.9, { sx: (w + .4) / 9 }) });
       [x0 + .5, x1 - .5].forEach(lx => [-2.6, .8].forEach(z => out.push({ parts: Tw.leg, m4: at(T, lx, top - .2, z, { sy: (top - .2 - g(lx)) / 7.5 }) })));
@@ -101,5 +118,5 @@ window.BerryLevelKit = (function () {
     else return false;
     return out; }
 
-  return { at, ext, group, run, tile, slab, shroom, log, jut, ladder, bridge, giant, ceiba, leaner, tall, willow, maga, stand, shelf, beachPlat };
+  return { fit, at, ext, group, run, tile, slab, shroom, log, jut, ladder, bridge, giant, ceiba, leaner, tall, willow, maga, stand, shelf, beachPlat };
 })();

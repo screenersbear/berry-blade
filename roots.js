@@ -10,26 +10,30 @@ window.BerryRoots = (() => {
   const lerp = (a, b, t) => a + (b - a) * t, clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
   // the pieces both share: her arm along a curve (limb) and the lot merged into one mesh (merge), all painted per part
+  const FIX = !/[?&]oldseams(&|$)/.test(location.search);   // (?oldseams: the ends cut square, the ruffs' shadow on her roots, as before)
   function kit(THREE, R, R0, tint) {
     const parts = [], col = h => tint ? tint(new THREE.Color(h)) : new THREE.Color(h), V3 = (x, y, z) => new THREE.Vector3(x, y, z);
     const paint = (g, c) => { const n = g.attributes.position.count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; } g.setAttribute("color", new THREE.BufferAttribute(a, 3)); return g; };
-    const add = (g, hex) => { g = g.index ? g.toNonIndexed() : g; if (!g.attributes.normal) g.computeVertexNormals(); parts.push(paint(g, col(hex))); };
+    const add = (g, hex, ruff) => { g = g.index ? g.toNonIndexed() : g; if (!g.attributes.normal) g.computeVertexNormals(); g.userData.ruff = !!ruff; parts.push(paint(g, col(hex))); };
     // an arm-root along pts: tapering r0 → r1, its cuffs (the ruff), its white bands, and at its free end her hand (or a swirl)
     function limb(pts, r0, r1, c, opt = {}) {
       const curve = new THREE.CatmullRomCurve3(pts, false, "centripetal"), L = curve.getLength(); if (L < .2) return;
       const segs = Math.max(6, Math.ceil(L * (r0 > .3 ? 5 : 4))), rad = r0 > .32 ? 10 : r0 > .12 ? 8 : 6, fr = curve.computeFrenetFrames(segs, false);
-      const rAt = u => lerp(r0, r1, Math.pow(u, .85)) * (1 + .08 * Math.sin(u * 23 + r0 * 40));   // (tapering, a little uneven, like grown wood)
+      const rs = opt.round && opt.round !== "end", re = opt.round && !opt.hand, tip = q => q >= 1 ? 1 : Math.max(.02, Math.sqrt(1 - (1 - q) * (1 - q)));   // (opt.round: an end that lies in sight rounded off, not cut square; "end": only its far one)
+      const rAt = u => lerp(r0, r1, Math.pow(u, .85)) * (1 + .08 * Math.sin(u * 23 + r0 * 40)) * (rs ? tip(u * L / (r0 * 1.6)) : 1) * (re ? tip((1 - u) * L / (r1 * 1.6)) : 1);   // (tapering, a little uneven, like grown wood)
       const P = [], N = [], ring = (i, u) => { const p = curve.getPointAt(u), n = fr.normals[i], b = fr.binormals[i], r = rAt(u), out = [];
         for (let k = 0; k < rad; k++) { const a = k / rad * Math.PI * 2, cx = Math.cos(a), sx = Math.sin(a), nx = n.x * cx + b.x * sx, ny = n.y * cx + b.y * sx, nz = n.z * cx + b.z * sx; out.push([p.x + nx * r, p.y + ny * r, p.z + nz * r, nx, ny, nz]); } return out; };
-      let prev = ring(0, 0);
-      for (let i = 1; i <= segs; i++) { const cur = ring(i, i / segs);
+      const us = []; for (let i = 0; i <= segs; i++) us.push([i, i / segs]);
+      if (opt.round) { const e = [.03, .15, .4, .7], a = r0 * 1.6 / L, b = r1 * 1.6 / L; if (rs) us.push(...e.map(q => [0, q * a])); if (re) us.push(...e.map(q => [segs, 1 - q * b])); us.sort((q, w) => q[1] - w[1]); }
+      let prev = ring(...us[0]);
+      for (let i = 1; i < us.length; i++) { const cur = ring(...us[i]);
         for (let k = 0; k < rad; k++) { const k2 = (k + 1) % rad, q = [prev[k], cur[k], cur[k2], prev[k], cur[k2], prev[k2]]; q.forEach(v => { P.push(v[0], v[1], v[2]); N.push(v[3], v[4], v[5]); }); }
         prev = cur; }
       const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(P, 3)); g.setAttribute("normal", new THREE.Float32BufferAttribute(N, 3)); add(g, c);
-      const along = (u, geo, hex, s = 1) => { const p = curve.getPointAt(u), t = curve.getTangentAt(u); geo.applyMatrix4(new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromUnitVectors(V3(0, 1, 0), t), V3(s, s, s))); add(geo, hex); };
+      const along = (u, geo, hex, s = 1, ruff) => { const p = curve.getPointAt(u), t = curve.getTangentAt(u); geo.applyMatrix4(new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromUnitVectors(V3(0, 1, 0), t), V3(s, s, s))); add(geo, hex, ruff); };
       // the ruff: three flared cuffs stacked, as at her elbow (the bigger ones, every so often)
       if (r0 > .07 && !opt.noCuff) { const n = Math.max(1, Math.round(L / (r0 > .3 ? 3.2 : 2.4))); for (let j = 0; j < n; j++) { const u = clamp((j + .55) / (n + .3) + R(-.06, .06), .12, .82), r = rAt(u);
-        for (let k = 0; k < 3; k++) { const cn = new THREE.ConeGeometry(r * (2.05 - k * .2), r * 1.35, rad, 1, true); cn.rotateX(Math.PI); cn.translate(0, -k * r * .7, 0); along(u, cn, c); } } }
+        for (let k = 0; k < 3; k++) { const cn = new THREE.ConeGeometry(r * (2.05 - k * .2), r * 1.35, rad, 1, true); cn.rotateX(Math.PI); cn.translate(0, -k * r * .7, 0); along(u, cn, c, 1, true); } } }
       // the white bands at the wrist (on the free-ended ones)
       if (opt.hand && r1 > .025) [.78, .84, .9].forEach(u => along(u, new THREE.CylinderGeometry(rAt(u) * 1.12, rAt(u) * 1.12, rAt(u) * .55, rad, 1, true), WH));
       // her hand at the end: a dark green fist-bud, three claws
@@ -42,13 +46,15 @@ window.BerryRoots = (() => {
     }
     function merge(mat) {
       if (!parts.length) return null;
-      // one mesh: all of it merged (non-indexed, as built), coloured per part
-      let nV = 0; parts.forEach(g => { nV += g.attributes.position.count; });
-      const pos = new Float32Array(nV * 3), nor = new Float32Array(nV * 3), cl = new Float32Array(nV * 3); let off = 0;
-      parts.forEach(g => { pos.set(g.attributes.position.array, off); nor.set(g.attributes.normal.array, off); cl.set(g.attributes.color.array, off); off += g.attributes.position.count * 3; g.dispose(); });
-      const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.BufferAttribute(pos, 3)); geo.setAttribute("normal", new THREE.BufferAttribute(nor, 3)); geo.setAttribute("color", new THREE.BufferAttribute(cl, 3));
-      geo.computeBoundingSphere();
-      const mesh = new THREE.Mesh(geo, mat()), grp = new THREE.Group(); grp.name = "glosRoots"; grp.add(mesh); grp.userData.verts = nV; return grp;
+      // all of it merged (non-indexed, as built), coloured per part: the roots one mesh, their ruffs another (thin and flared: they cast no clay shadow, or it lies on the root in saw teeth)
+      const grp = new THREE.Group(); grp.name = "glosRoots"; grp.userData.verts = 0;
+      (FIX ? [parts.filter(g => !g.userData.ruff), parts.filter(g => g.userData.ruff)] : [parts]).forEach((list, ruffs) => { if (!list.length) return;
+        let nV = 0; list.forEach(g => { nV += g.attributes.position.count; });
+        const pos = new Float32Array(nV * 3), nor = new Float32Array(nV * 3), cl = new Float32Array(nV * 3); let off = 0;
+        list.forEach(g => { pos.set(g.attributes.position.array, off); nor.set(g.attributes.normal.array, off); cl.set(g.attributes.color.array, off); off += g.attributes.position.count * 3; g.dispose(); });
+        const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.BufferAttribute(pos, 3)); geo.setAttribute("normal", new THREE.BufferAttribute(nor, 3)); geo.setAttribute("color", new THREE.BufferAttribute(cl, 3));
+        geo.computeBoundingSphere(); const mesh = new THREE.Mesh(geo, mat()); mesh.userData.noCast = !!ruffs; grp.add(mesh); grp.userData.verts += nV; });
+      return grp;
     }
     return { limb, add, merge, V3, mark: () => parts.length, drop: n => parts.splice(n).forEach(g => g.dispose()) };   // (mark, drop: a part made and then thrown away, the random numbers still used up as before)
   }
@@ -75,13 +81,13 @@ window.BerryRoots = (() => {
       const z = R(-4.4, -3.1), y0 = Y(gy) - .4, H = R(3.2, 6.4), dx = R(-1.6, 1.6), k = 7, pts = [], w2 = wob(k + 1, .3);
       for (let i = 0; i <= k; i++) { const u = i / k; pts.push(V3(X(x) + dx * u * u + Math.sin(u * 3.8 + n) * .55 * u + w2[i] * .25, y0 + H * u, z + w2[i] * .3)); }
       const cv = R0() < .5 ? 1 : -1; pts.push(V3(pts[k].x + cv * .6, pts[k].y + .3, pts[k].z));   // (the top curling over)
-      const r0 = R(.24, .42); limb(pts, r0, r0 * .3, n % 2 ? GRNd : GRN, { hand: R0() < .7, swirl: R0() < .4 ? R(.45, .7) : 0 }); n++; }
+      const r0 = R(.24, .42); limb(pts, r0, r0 * .3, n % 2 ? GRNd : GRN, { hand: R0() < .7, swirl: R0() < .4 ? R(.45, .7) : 0, round: FIX && "end" }); n++; }
 
     // 3. the great ones, trunk-thick, rising up out of sight further back (on every row: up from below where there's no ground)
     for (let n = 0, tries = 0; n < 2 && tries < 20; tries++) { const x = R(150, W - 150), gy = ground(x); if (nearClimb(x)) continue;
-      const z = R(-6.6, -4.8), y0 = gy === null ? -5 : Y(gy) - .8, H = R(10, 14), dx = R(-1.1, 1.1), k = 8, pts = [], w2 = wob(k + 1, .35);   // (upright, as trunks: nothing like a ramp up)
+      const z = R(-6.6, -4.8), dn = FIX && gy === null ? 11 : 0, y0 = gy === null ? -5 - dn : Y(gy) - .8, H = R(10, 14) + dn, dx = R(-1.1, 1.1), k = 8, pts = [], w2 = wob(k + 1, .35);   // (upright, as trunks: nothing like a ramp up)   // (dn: over a pit, from well below: its foot hung there in sight)
       for (let i = 0; i <= k; i++) { const u = i / k; pts.push(V3(X(x) + dx * Math.sin(u * 1.6) + w2[i] * .3, y0 + H * u, z + w2[i] * .4)); }
-      limb(pts, R(.7, 1.05), R(.3, .45), n ? BACK : GRNd, {}); n++; }
+      limb(pts, R(.7, 1.05), R(.3, .45), n ? BACK : GRNd, { round: FIX && "end" }); n++; }
 
     // 4. hanging: down from the canopy (or the earth overhead, below ground), a hand at the end; kept high, nothing like a vine to climb
     for (let n = 0, tries = 0; n < 4 && tries < 30; tries++) { const x = R(100, W - 100); if (nearClimb(x)) continue;
@@ -100,7 +106,7 @@ window.BerryRoots = (() => {
     for (let n = 0, tries = 0; n < 2 && tries < 20; tries++) { const x0 = R(260, W - 700), len = R(240, 460), gy = flatGround(x0 - 40, x0 + len + 40); if (gy === null) continue;
       const z = R(1.9, 2.4), y0 = Y(gy), k = 6, pts = [], w2 = wob(k + 1, .1);
       for (let i = 0; i <= k; i++) { const u = i / k; pts.push(V3(X(x0 + len * u), y0 + .04 + Math.sin(u * Math.PI) * R(.08, .18), z + w2[i])); }
-      pts.push(V3(pts[k].x + .3, y0 - .3, pts[k].z + .4)); limb(pts, R(.18, .28), .09, GRN, { hand: R0() < .5 }); n++; }
+      pts.push(V3(pts[k].x + .3, y0 - .3, pts[k].z + .4)); limb(pts, R(.18, .28), .09, GRN, { hand: R0() < .5, round: FIX }); n++; }
 
     return K.merge(o.mat);
   }
@@ -154,7 +160,7 @@ window.BerryRoots = (() => {
   //   BerryRoots.vines(THREE, o) → a THREE.Group (or null): o = { seed, mat: () → material, paths: [{ pts: [[x, y, z], ...], r0, r1, c, hand, swirl, noCuff }] }
   function vines(THREE, o) {
     const R0 = rng(o.seed | 0), R = (a, b) => a + R0() * (b - a), K = kit(THREE, R, R0, null), C = [GRN, GRNd, BACK];
-    (o.paths || []).forEach((p, i) => { if (p.pts && p.pts.length > 1) K.limb(p.pts.map(q => K.V3(q[0], q[1], q[2] || 0)), p.r0 ?? .34, p.r1 ?? .24, p.c || C[i % 3], { hand: !!p.hand, swirl: p.swirl || 0, noCuff: !!p.noCuff }); });
+    (o.paths || []).forEach((p, i) => { if (p.pts && p.pts.length > 1) K.limb(p.pts.map(q => K.V3(q[0], q[1], q[2] || 0)), p.r0 ?? .34, p.r1 ?? .24, p.c || C[i % 3], { hand: !!p.hand, swirl: p.swirl || 0, noCuff: !!p.noCuff, round: FIX }); });
     return K.merge(o.mat);
   }
   return { build, tangle, vines };

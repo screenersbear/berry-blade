@@ -265,11 +265,13 @@ window.BerryClayRoom = (function () {
   function stamp(B, parts, m4, col, nc) { parts.forEach(({ k, geo }) => add(B, (col || k.slice(0, 7)) + (nc ? "n" : k.slice(7)), geo.clone().applyMatrix4(m4))); }   // (nc: casts no clay shadow)
   // ── the ground kit's pieces (models/levels/ground-kit, 2026-11-20; ?nokits: none): [{ col, geo }] each (the game's kitParts), into the bins as the clay's own are.
   // m4 places it (a mirror's faces turned back out); op.bend(x): the floor's top there, its y following it (sheared); op.lift: [from y, by]: its own y above that stretched; op.nc: no clay shadow
+  const SEAMS = !/[?&]oldseams(&|$)/.test(location.search);   // (?oldseams: the joins as they were, 2026-12-25)
   function kitLay(T, B, parts, m4, op = {}) {
     const det = m4.determinant(), nm = new T.Matrix3().getNormalMatrix(m4), v = new T.Vector3(), w = new T.Vector3(), [y0, sy] = op.lift || [1e9, 1];
     parts.forEach(({ col, geo, mat }) => { const g = geo.clone(), p = g.attributes.position, n = g.attributes.normal, c = (op.recol && op.recol[mat]) || col;   // (op.recol: { material name: colour })
       for (let i = 0; i < p.count; i++) { let py = p.getY(i), ny = n.getY(i); if (py > y0) { py = y0 + (py - y0) * sy; ny /= sy; }
         v.set(p.getX(i), py, p.getZ(i)).applyMatrix4(m4); w.set(n.getX(i), ny, n.getZ(i)).applyMatrix3(nm);
+        if (op.neck) { const [r, h] = op.neck, u = Math.min(1, Math.max(0, p.getY(i) / h)), q = r + (1 - r) * u * u * (3 - 2 * u); v.x = m4.elements[12] + (v.x - m4.elements[12]) * q; v.z = m4.elements[14] + (v.z - m4.elements[14]) * q; }   // (op.neck: [how wide at its foot, by what height it's as wide as made])
         if (op.bend) { const k = (op.bend(v.x + .1) - op.bend(v.x - .1)) / .2; v.y += op.bend(v.x); w.x -= k * w.y; }
         w.normalize(); p.setXYZ(i, v.x, v.y, v.z); n.setXYZ(i, w.x, w.y, w.z); }
       if (det < 0) { const ix = g.index.array; for (let j = 0; j < ix.length; j += 3) { const t = ix[j + 1]; ix[j + 1] = ix[j + 2]; ix[j + 2] = t; } }
@@ -396,6 +398,7 @@ window.BerryClayRoom = (function () {
     // the ground kit (models/levels/ground-kit, the level modelling chat's, 2026-11-20; o.kit): its pieces laid on the room's own line, the computer's
     // or the phone's (kitParts: the same size and place, fewer triangles). Its tiles on the world's 10-unit grid, so rooms side by side lay the same tile at a place
     const KK = o.kit, kitPut = (parts, x, y, z, sx = 1, op) => kitLay(T, near, parts, new T.Matrix4().makeScale(sx, 1, 1).setPosition(x, y, z), op);   // (sx: stretched along x; less than 0, mirrored)
+    const PIT = KK && window.BerryLevelKit ? BerryLevelKit.fit(T, KK.pit, KK.tile[0], 5) : KK && KK.pit;   // (the pit's edge, its joining side brought to the tiles' own: no crack at the corner)
     const kitRun = (a, b, fn) => { const xs = [a]; for (let gx = Math.ceil((a + WXo + 5) / 10) * 10; gx < b + WXo - 5; gx += 10) xs.push(gx - WXo); xs.push(b);   // (a..b in tiles on the grid, the two ends' a little stretched or squeezed to fit)
       for (let i = 0; i + 1 < xs.length; i++) if (xs[i + 1] - xs[i] > .05) fn((xs[i] + xs[i + 1]) / 2, (xs[i + 1] - xs[i]) / 10, Math.floor(((xs[i] + xs[i + 1]) / 2 + WXo) / 10)); };
     const stepHi = c => (top(c - .12) ?? -1e9) > (top(c + .12) ?? -1e9), edgeAt = (x, right) => { if (o.gaps.some(([g0, g1]) => Math.abs((right ? g0 : g1) - x) < .05)) return true;   // (a run's end at a pit, or the top of a sheer step)
@@ -412,7 +415,7 @@ window.BerryClayRoom = (function () {
     // the floor: grass over the woods' earth, down to the floor's underside
     const kL = KK && (o.ends || []).some(e => e.side < 0) ? -1 : -1e9, kR = KK && (o.ends || []).some(e => e.side > 0) ? WX + 1 : 1e9, inK = ([a, b]) => [Math.max(a, kL), Math.min(b, kR)];   // (with the kit: no floor or bank inside an end wall, out of sight)
     if (KK) runs.forEach(([a0, b0]) => { const [a, b] = inK([a0, b0]); if (b - a < .3) return; const bend = x => topIn(x, a, b), pl = a > xL + .01 && a > kL + .01 && edgeAt(a, false), pr = b < xR - .01 && b < kR - .01 && edgeAt(b, true), a1 = pl ? a + .5 : a, b1 = pr ? b - .5 : b;   // (the kit's tiles, their top on the floor's line; a pit edge where it ends at a hole or above a step)
-      kitRun(a1, b1, (cx, sx, k) => kitPut(KK.tile[Math.min(2, Math.floor(Hw(k, 801) * 3))], cx, 0, 0, sx, { bend })); if (pl) kitPut(KK.pit, a1, 0, 0, -1, { bend }); if (pr) kitPut(KK.pit, b1, 0, 0, 1, { bend });
+      kitRun(a1, b1, (cx, sx, k) => kitPut(KK.tile[Math.min(2, Math.floor(Hw(k, 801) * 3))], cx, 0, 0, sx, { bend })); if (pl) kitPut(PIT, a1, 0, 0, -1, { bend }); if (pr) kitPut(PIT, b1, 0, 0, 1, { bend });
       soil(a, b, x => topIn(x, a, b) - 2.05, o.FB, 2.45, 5.6, 100, { roots: false, deep: (o.lod ?? 1) < 1 ? 0 : 4 }); });   // (on the phone no pebbles in it: the sheet's)   // (under the tile, its earth only 2.2 deep: the woods' own on down to the floor's underside)
     else runs.forEach(([a, b]) => { K.grassSlab(a, b, 0, -3.2, 2.7, .6, 3, false, x => topIn(x, a, b)); soil(a, b, x => topIn(x, a, b) - .3, o.FB, 2.45, 5.6, 100); });
     // the land overhead: earth up from its underside, a dirt lip dripping under it, roots hanging (no clay shadow from it: up out of sight, it'd darken the woods' back for nothing you can see)
@@ -429,12 +432,13 @@ window.BerryClayRoom = (function () {
     const oF = Object.assign({}, o, { lod: (o.lod ?? 1) * .55 });   // (far back, half the size on screen: fewer cuts)
     const bigBush = (x, y, z, i, s, far = false) => { const k = i % 4; stamp(near, proto(T, far ? oF : o, "bush" + k, Q => Q.bush(0, 0, 0, 1, BCOLS[k], BBER[k], 21 + k * 6)), at(x, y, z, 0, (Hw(i, 9) - .5) * .5, 0, s)); };
     const bambooAt = (x, y, z, i, far = true) => { const k = i % 3, w = .95 + Hw(i, 16) * .15; stamp(near, proto(T, far ? oF : o, "bamboo" + k, Q => Q.bamboo(0, 0, 0, 16, .42, 41 + k * 3, 0)), at(x, y, z, 0, Hw(i, 14) * 6, (Hw(i, 15) - .5) * .07, w, 1, w)); };
-    const up = o.row === "A" ? .05 : .55, bank = o.tops ? [] : runs.map(([a, b], i) => [i ? a : xL - 14, i < runs.length - 1 ? b : xR + 14]);   // (o.tops: up in the trees over the drop, BB2: no bank of land behind the path)
-    if (KK) bank.forEach(([a0, b0], i) => { const [a, b] = inK([a0, b0]); if (b - a < .3) return; const [ra, rb] = runs[i], bend = x => topIn(x, ra, rb) + up - .3, cl = i > 0 && a > kL + .01, cr = i < bank.length - 1 && b < kR - .01, a1 = cl ? a + .5 : a, b1 = cr ? b - .5 : b;   // (the kit's bank: its back as high as the old one's; an end at a pit or a step closed with the old one's)
+    const up = o.row === "A" ? .05 : .55, bank = o.tops ? [] : runs.map(([a, b], i) => [i || SEAMS && a > xL + .01 ? a : xL - 14, i < runs.length - 1 || SEAMS && b < xR - .01 ? b : xR + 14]);   // (on past the room only where its ground goes on: A8's ends at the drop, and its bank ran on over it, a green plank in the air)
+      // (o.tops: up in the trees over the drop, BB2: no bank of land behind the path)
+    if (KK) bank.forEach(([a0, b0], i) => { const [a, b] = inK([a0, b0]); if (b - a < .3) return; const [ra, rb] = runs[i], bend = x => topIn(x, ra, rb) + up - .3, cl = (i > 0 || a > xL - .01) && a > kL + .01, cr = (i < bank.length - 1 || b < xR + .01) && b < kR - .01, a1 = cl ? a + .5 : a, b1 = cr ? b - .5 : b;   // (the kit's bank: its back as high as the old one's; an end at a pit or a step closed with the old one's)
       kitRun(a1, b1, (cx, sx) => kitPut(KK.bank, cx, 0, 0, sx, { bend })); if (cl) K.grassSlab(a, a1 + .1, 0, -9.5, -3.25, .5, 9, true, x => bend(x) + .3); if (cr) K.grassSlab(b1 - .1, b, 0, -9.5, -3.25, .5, 9, true, x => bend(x) + .3);
       if (o.deep !== false) { const lo = (j, x) => bank[j] ? topIn(x, runs[j][0], runs[j][1]) : 1e9;   // (at a sheer step the higher bank's end stands on earth: its grass stuck out over the lower ground like a log in the air)
         const foot = (x0, x1, y) => K.grassSlab(x0, x1, y - .06, -9.4, -2.3, .5, 27, true);   // (and the lower ground runs on in under its foot: a slit of sky showed there)
-        if (cr && bank[i + 1][0] - b < .3 && lo(i + 1, b) < bend(b) - .8) { foot(b - .8, b + 1.8, lo(i + 1, b)); soil(b - 1.2, b - .06, bend, lo(i + 1, b) - 2, -3.35, 6, 700, { roots: false }); } if (cl && a - bank[i - 1][1] < .3 && lo(i - 1, a) < bend(a) - .8) { foot(a - 1.8, a + .8, lo(i - 1, a)); soil(a + .06, a + 1.2, bend, lo(i - 1, a) - 2, -3.35, 6, 701, { roots: false }); } } });
+        if (cr && bank[i + 1] && bank[i + 1][0] - b < .3 && lo(i + 1, b) < bend(b) - .8) { foot(b - .8, b + 1.8, lo(i + 1, b)); soil(b - 1.2, b - .06, bend, lo(i + 1, b) - 2, -3.35, 6, 700, { roots: false }); } if (cl && bank[i - 1] && a - bank[i - 1][1] < .3 && lo(i - 1, a) < bend(a) - .8) { foot(a - 1.8, a + .8, lo(i - 1, a)); soil(a + .06, a + 1.2, bend, lo(i - 1, a) - 2, -3.35, 6, 701, { roots: false }); } } });
     else bank.forEach(([a, b], i) => { const [ra, rb] = runs[i]; K.grassSlab(a, b, 0, -9.5, -3.25, .5, 9, true, x => topIn(x, ra, rb) + up); });
     const bankAt = x => { for (let i = 0; i < bank.length; i++) if (x >= bank[i][0] && x <= bank[i][1]) return topIn(x, runs[i][0], runs[i][1]) + up; return null; };
     if (!KK || PK) along(xL - 6, xR + 6, o.row === "A" ? 11 : 6.2, 2.6, 5, (x, i) => { const y = bankAt(x); if (y !== null) bigBush(x, y - .05, -4.3 - Hw(i, 6) * .3, i, (o.row === "A" ? .8 : 1.05) + Hw(i, 7) * .3); });
@@ -637,7 +641,9 @@ window.BerryClayRoom = (function () {
       const d = tri[u * 3 + (eu + 2) % 3], s0 = Math.sqrt(d2(a, d)), s1 = Math.sqrt(d2(d, b)), s2 = Math.sqrt(d2(c, b)), s3 = Math.sqrt(d2(a, c));
       if (Math.abs(s0 - s2) > .05 * Math.max(s0, s2) + 1e-4 || Math.abs(s1 - s3) > .05 * Math.max(s1, s3) + 1e-4) continue;   // (a parallelogram, near enough: or its cuts wouldn't meet its neighbours')
       const xs = [a, b, c, d].map(i => pos[i * 3]), zs = [a, b, c, d].map(i => pos[i * 3 + 2]); if (!seenX(Math.min(...xs), Math.max(...xs), (zs[0] + zs[1] + zs[2] + zs[3]) / 4)) continue;
-      const nu = pw2(s0), nv = pw2(s1); if (nu * nv === 1) continue; used[t] = used[u] = 1; any = true;
+      const nu = pw2(Math.max(s0, s2)), nv = pw2(Math.max(s1, s3)); if (nu * nv === 1) continue;
+      if ([[a, d, nu], [d, b, nv], [c, b, nu], [a, c, nv]].some(([p, q, n]) => { const f = forced.get(ek(p, q)); return f !== undefined && f !== n; })) continue;   // (the grid next to it cut their shared edge otherwise: left to the rest, which follows the grids' cuts. Cut each its own way, a crack opened between them that you saw the sky through: the beach's stone tables, C5's cliff)
+      used[t] = used[u] = 1; any = true;
       [[a, d, nu], [d, b, nv], [c, b, nu], [a, c, nv]].forEach(([p, q, n]) => forced.set(ek(p, q), n));
       const G = (i, j) => { const uu = i / nu, vv = j / nv, w = [(1 - uu) * (1 - vv), uu * (1 - vv), uu * vv, (1 - uu) * vv], ids = [a, d, b, c], k = base + gp.length / 3;
         for (let q = 0; q < 3; q++) { gp.push(w[0] * pos[ids[0] * 3 + q] + w[1] * pos[ids[1] * 3 + q] + w[2] * pos[ids[2] * 3 + q] + w[3] * pos[ids[3] * 3 + q]); gc.push(w[0] * col[ids[0] * 3 + q] + w[1] * col[ids[1] * 3 + q] + w[2] * col[ids[2] * 3 + q] + w[3] * col[ids[3] * 3 + q]); } return k; };
@@ -646,10 +652,10 @@ window.BerryClayRoom = (function () {
     let rest = []; for (let t = 0; t < nT; t++) if (!used[t]) rest.push(tri[t * 3], tri[t * 3 + 1], tri[t * 3 + 2]);
     // the rest: each triangle's longest edge halved (and any edge the grid beside it was cut along, as deep as it was), pass by pass
     let fz = new Map(); forced.forEach((n, k) => { if (n > 1) fz.set(k, n); });
-    for (let pass = 0; pass < 14 && (rest.length + out.length) / 3 < cap; pass++) {
+    for (let pass = 0; pass < 14; pass++) { const full = (rest.length + out.length) / 3 >= cap; if (full && !fz.size) break;   // (as many triangles as it may have: only the cuts the grids beside it need, or those come apart)
       const mid = new Map(), nxt = [], nf = new Map(), want = new Set(); let hit = false;
       const M = (a, b) => { const k = ek(a, b); let m = mid.get(k); if (m === undefined) { m = pos.length / 3; for (let q = 0; q < 3; q++) { pos.push((pos[a * 3 + q] + pos[b * 3 + q]) / 2); col.push((col[a * 3 + q] + col[b * 3 + q]) / 2); } mid.set(k, m); const n = fz.get(k); if (n > 2) { nf.set(ek(a, m), n / 2); nf.set(ek(m, b), n / 2); } } return m; };
-      for (let t = 0; t < rest.length; t += 3) { const a = rest[t], b = rest[t + 1], c = rest[t + 2], la = d2(a, b), lb = d2(b, c), lc = d2(c, a);
+      if (!full) for (let t = 0; t < rest.length; t += 3) { const a = rest[t], b = rest[t + 1], c = rest[t + 2], la = d2(a, b), lb = d2(b, c), lc = d2(c, a);
         if (la >= lb && la >= lc) { if (la > E2 && seen(a, b)) want.add(ek(a, b)); } else if (lb >= lc) { if (lb > E2 && seen(b, c)) want.add(ek(b, c)); } else if (lc > E2 && seen(c, a)) want.add(ek(c, a)); }
       fz.forEach((n, k) => want.add(k));
       for (let t = 0; t < rest.length; t += 3) { const a = rest[t], b = rest[t + 1], c = rest[t + 2], sa = want.has(ek(a, b)), sb = want.has(ek(b, c)), sc = want.has(ek(c, a));
@@ -732,13 +738,13 @@ window.BerryClayRoom = (function () {
         thick = thickOf(S); const t1 = pf ? performance.now() : 0;
         tess(S, lod < 1 ? E * 1.41 : E, cap, shareK ? null : o.win);   // (the light clay: cuts √2 longer, as the grids' doubling overshoots its share about twice)
         const t2 = pf ? performance.now() : 0; round(S, Math.min(.16, thin * .3 + .01) * (o.round ?? 1), size < .4 ? 2 : 3); const t3 = pf ? performance.now() : 0;
-        g = geoOf(T, S); press(g, Math.min(.07, .012 + size * .012) * (o.amp ?? 1), (o.freq ?? 1.5) / (1 + far / 10), shareK ? 0 : ox, o.seed ?? 3);
+        g = geoOf(T, S); press(g, Math.min(.07, .012 + size * .012, SEAMS ? Math.max(.008, thick * .35) : 1) * (o.amp ?? 1), (o.freq ?? 1.5) / (1 + far / 10), shareK ? 0 : ox, o.seed ?? 3);
         if (pf) { const t4 = performance.now(); pf.soup = (pf.soup || 0) + t1 - t0; pf.tess = (pf.tess || 0) + t2 - t1; pf.round = (pf.round || 0) + t3 - t2; pf.geo = (pf.geo || 0) + t4 - t3; pf.n = (pf.n || 0) + 1; pf.tri = (pf.tri || 0) + S.tri.length / 3; }
         if (shareK) { g.scale(1 / sc.x, 1 / sc.y, 1 / sc.z); g.computeVertexNormals(); g.userData.clayShared = true; g.userData.thick = thick; SHAREC.set(shareK, g); }
         else if (live) { g.applyMatrix4(new T.Matrix4().copy(m.matrixWorld).invert()); g.computeVertexNormals(); }
       }
-      const cast = o.cast ? o.cast(m, cen, size, thick) : (cen.z > -11 && size > .8 && Math.min(thin, thick) > .3);   // (thin things (a vine, a rope, a spike) cast no clay shadow: on themselves they'd only speckle)
-      const recv = !cast && o.recv != null && cen.z > -11 && sz.y < .3 && Math.max(sz.x, sz.z) > 1;   // (a floor too thin to cast, the beach's sand under its slabs: in the creases' depth all the same (o.recv, a layer of its own, not the sun's). Left out, the creases saw through it where it showed between the slabs' lumps, dark blotches and lines over the sand)
+      const cast = m.userData.noCast ? false : o.cast ? o.cast(m, cen, size, thick) : (cen.z > -11 && size > .8 && Math.min(thin, thick) > .3);   // (thin things (a vine, a rope, a spike) cast no clay shadow: on themselves they'd only speckle)
+      const recv = !cast && o.recv != null && m.userData.noCast || !cast && o.recv != null && cen.z > -11 && sz.y < .3 && Math.max(sz.x, sz.z) > 1;   // (a floor too thin to cast, the beach's sand under its slabs: in the creases' depth all the same (o.recv, a layer of its own, not the sun's). Left out, the creases saw through it where it showed between the slabs' lumps, dark blotches and lines over the sand)
       stats.n++; stats.tris += g.index.count / 3;
       if (live) { olds.add(m.geometry); olds.add(m.material); m.geometry = g; m.material = o.each ? Object.assign(o.toon("#ffffff"), { vertexColors: true, side }) : matOf(side); m.userData.keepMat = !o.own && !o.each;   // (each: its own, for a piece the game may tint (a door's hole as it opens): on the shared one it'd tint the room)
         if (g.userData.clayShared) m.userData.keepGeo = true;

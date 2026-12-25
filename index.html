@@ -731,17 +731,20 @@
 </style>
 <script src="charkit.js?v=20261223a"></script>
 <script src="movelab.js?v=20261223a"></script>
+<script src="bosslab.js?v=20261225a"></script>
+<script src="bossmoves.js?v=20261225a"></script>
 <script src="characters.js?v=20261014t"></script>
-<script src="shading.js?v=20261109d"></script>
+<script src="shading.js?v=20261225a"></script>
 <script src="score.js?v=20261121w"></script>
 <script src="dawn.js?v=20261016a"></script>
 <script src="beps.js?v=20261016b"></script>
-<script src="roots.js?v=20261102e"></script>
-<script src="clayroom.js?v=20261120t"></script>
-<script src="levelkit.js?v=20261120c"></script>
+<script src="roots.js?v=20261225a"></script>
+<script src="clayroom.js?v=20261225a"></script>
+<script src="levelkit.js?v=20261225a"></script>
 <script src="level-edits.js?v=0"></script>
 <script src="models/models.js?v=20261121104217"></script>
 <script src="models/heroes.js?v=20261222224500"></script>
+<script src="models/bosses.js?v=20261225a"></script>
 <script>if (/[?&]smallpads(&|$)/.test(location.search)) document.documentElement.classList.add("smallpads");</script>
 <script src="story.js?v=20261018a"></script>
 <script src="shore.js?v=20261015a" defer></script>
@@ -998,6 +1001,9 @@ const OUTLINES = false;   // soft, outline-free look
 const readModels = (pack, into) => Promise.race([Promise.all(Object.entries(pack || {}).map(([id, b64]) => new Promise(ok => { const no = e => { console.warn("the model " + id + " did not read", e); ok(); };
   try { const t = atob(b64), u = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i); new GLTFLoader().parse(u.buffer, "", g => { into[id] = g.scene; ok(); }, no); } catch (e) { no(e); } }))),
   new Promise(ok => setTimeout(ok, 8000))]);   // (8 s at most: then the game starts, and a model still reading is used from when it is done)
+// ── the bosses that have a drawing, made as models with bones from it (Starky, 2026-12-25: "make them more like their art and more fitting this new style"): models/bosses.js
+// (models/bosses/scripts), moved by bosslab.js, their fights in bossmoves.js. ?oldbosses: the bosses, their moves and their thinking as before. ?oldbossfights: the new models with the old fights
+const BOSS_MODELS = {}, NEW_BOSSES = !/[?&]oldbosses(&|$)/.test(location.search), NEW_FIGHTS = NEW_BOSSES && !/[?&]oldbossfights(&|$)/.test(location.search);
 const MODELS = {}, HERO_MODELS = {};                // id: the model, read before the game starts. A character with one is built from it (modelRig), one without in code as before
 // ── the heroes made as models with bones (Rose and Camila, from the modelling chat, 2026-11-18 to 11-20): models/heroes.js (models/heroes/*.glb, the same packer), read with the rest.
 // The game plays as them everywhere since Starky's ask, 2026-11-20 ("by default, everywhere: no ?heromodel switch"): their moves still run on the code-built rig, hidden, the model turned to it. See heroModelAttach
@@ -1005,7 +1011,7 @@ const MODELS = {}, HERO_MODELS = {};                // id: the model, read befor
 // from it: tested behind ?heromodel first (Starky, 2026-11-20: "add them behind ?heromodel"), the default since his yes the same night (?nokits: without them). See kitParts, clayroom.js dress (o.kit), buildBeach
 const LEVEL_KIT_ON = !/[?&]nokits\b/.test(location.search), LEVEL_MODELS = {};   // (on for everyone since Starky's yes, 2026-11-20; ?nokits shows the code-built levels as they were)
 if (LEVEL_KIT_ON) await Promise.all(["models/levels.js?v=20261121104217", "models/levels-platform.js?v=20261121104217", "models/levels-ladder.js?v=20261121104217", "models/levels-plant.js?v=20261121104217", "models/levels-tree.js?v=20261121104217"].map(src => new Promise(ok => { const t = document.createElement("script"); t.src = src; t.onload = t.onerror = () => ok(); document.head.appendChild(t); })));   // (the level kits: the ground, then the platforms, ladders and bridge, plants, big trees (models/levels/HANDOFF-level-kits.md), each its own file)
-await Promise.all([readModels(window.BERRY_MODELS, MODELS), readModels(window.BERRY_HERO_MODELS, HERO_MODELS), LEVEL_KIT_ON && readModels(window.BERRY_LEVEL_MODELS, LEVEL_MODELS)]);
+await Promise.all([readModels(window.BERRY_MODELS, MODELS), readModels(window.BERRY_HERO_MODELS, HERO_MODELS), NEW_BOSSES && readModels(window.BERRY_BOSS_MODELS, BOSS_MODELS), LEVEL_KIT_ON && readModels(window.BERRY_LEVEL_MODELS, LEVEL_MODELS)]);
 
 // ───────────────────────────── world (gameplay runs in 2D "px" space) ─────────────────────────────
 let WORLD = 2560; const CELL_W = 2560, GROUND = 470, TAU = Math.PI * 2, GRAV = 2200, WEIGHT = 1.12, JUMPK = Math.sqrt(WEIGHT);   // (WORLD: the room you're in, px across; a screen's is CELL_W, the big room's two of them: bigPlatforms)
@@ -1567,6 +1573,7 @@ claySet(clayOn);
 const CLAYL = { sz: 2048, ext: 1.2, soft: .07, bias: .05, exp: 1.5, skyS: 1.25, skyT: .78, skyM: .4, roomSky: "#d6eef4", roomAo: 1.2, roomExp: 1.25, lod: .5 }, CLAY_CAST = 7, CLAY_RECV = 8;   // (room: the CLAY TEST ROOM's haze, how deep its scenery's creases, its exposure: its set is brighter than the woods', 1.25 matched the mockup's spread of darks and lights)   // (sky: the room's own hue, paler: the mockup's far bushes fade to a pale haze, so the picture has depth)   // (exp: the filmic grade's exposure; 1.05 as the mockup's came out darker than the game: the user, 2026-11-09 "theres something much brighter and vibrant about the mockup")
 let clayWorld = true;                                // the game's look in its hand-made worlds (CLAY_WORLDS): clay (the user, 2026-11-09: "this should all be live in the main game now, not in new game in clay"; till then only behind CLAY TEST WORLD)
 const DEEP_BACK = !/[?&]flatback(&|$)/.test(location.search);   // DEEP BACKGROUNDS (Starky, 2026-12-24: "it looks almost like a wall of green in the background, which feels unnatural. can you audit the stages i've designed and fix stuff like that?"; ?flatback: as they were)
+const SEAM_FIX = !/[?&]oldseams(&|$)/.test(location.search);   // (joins, seams and flicker mended: by clayLay; ?oldseams: without)
 const CLAY_WORLDS = new Set([0, 1, 9]);   // (the hand-made worlds in clay: the woods, the waves, the beach)
 const CLAY_LITE = (() => { try { const q = new URLSearchParams(location.search).get("lite"); if (q !== null) return q !== "0"; } catch (e) { } return true; })();   // (phone build: on. The lighter clay: coarser pieces, same light and passes. The phone build's is on; ?lite / ?lite=0 tries either)
 let clayRT = null, clayAoRT = null, clayFogC = false, clayPk = 0;
@@ -3156,7 +3163,15 @@ function bossStep(r) {                               // phase per px walked, so 
 }
 const FOOT_SWEEP = .16;                              // how far a baddy's foot swings forward and back (model units)
 const bbStep = b => b.r.feet.length ? clamp(S / (FOOT_SWEEP * b.r.sz.scale.x * .58), .05, .3) : .1 * Math.sqrt(58 / b.h);   // (seen three-quarters on: the step's sideways part)
+function foeTints(e, r) {                            // the game's own lights on a boss: a hit, its armour, its telegraph's glow
+  hitTint(r.mats, e.flash, .14, e.dead && Math.floor(e.deathT * 16) % 2 === 0 ? .95 : 0, e); armorTint(r.mats, e); if (e.atk === "charge" && e.chargeTot && !e.dead && !(e.flash > 0)) teleTint(r.mats, 1 - e.atkTm / e.chargeTot, e.atkTm);   // (its telegraph's glow)
+}
+// the bosses made as models: bosslab.js moves the whole body (BerryBoss). bossModel(id, r) puts the model on the rig its builder made; without one (?oldbosses, or the file missing), the code-built boss as before
+const BOSSLAB = NEW_BOSSES && window.BerryBoss ? BerryBoss.setup(THREE, { models: BOSS_MODELS, clone: heroClone, X: x => X(x), Y: y => Y(y), S, px: wx => wx / S, py: wy => GROUND - wy / S, jolt: e => jolt(e), twY: e => twY(e), tint: foeTints, groundBelow: e => groundBelow(e),
+  ground: wx => { const g = groundAt(wx / S); return g === null ? null : Y(g); }, player: () => player, get ROLL_T() { return BOSS_ROLL.T; }, move: k => ATTACKS[k], add: m => actors.add(m), get freeze() { return hitstop > 0; } }) : null;
+const bossModel = (id, r) => BOSSLAB && BOSSLAB.has(id) ? BOSSLAB.attach(r, id) : r;
 function syncFoe(e, r, dt = 0) {
+  if (r.bl) return BOSSLAB.sync(e, r, dt);
   if (e.gone) return;
   if (!r.sp) foeJoints(r);
   const sty = r.style, ck = (r.clk = (r.clk || 0) + dt);
@@ -3256,7 +3271,7 @@ function syncFoe(e, r, dt = 0) {
   if (e.rollB) r.tilt.rotation.z -= ez(clamp(e.rollB.t / BOSS_ROLL.T, 0, 1)) * TAU * 2;   // (a boss's roll round past you, bossRoll: twice over, forward)
   if (e.swimB && e.swimB.ph === "flail") r.tilt.rotation.z += Math.sin(e.swimB.t * 13) * .28;   // (flailing about in the water)
   if (r.chains.length) { r.root.updateMatrixWorld(true); updateChains(r, e, dt); }
-  hitTint(r.mats, e.flash, .14, e.dead && Math.floor(e.deathT * 16) % 2 === 0 ? .95 : 0, e); armorTint(r.mats, e); if (e.atk === "charge" && e.chargeTot && !e.dead && !(e.flash > 0)) teleTint(r.mats, 1 - e.atkTm / e.chargeTot, e.atkTm);   // (its telegraph's glow)
+  foeTints(e, r);
   const gy = Y(groundBelow(e)), ss = clamp(1 - (Y(e.y) - gy) / 9, .3, 1);
   r.shadow.position.set(X(e.x), gy + .02, e.z || 0); r.shadow.scale.setScalar(ss * (r.size || 1));
 }
@@ -3276,8 +3291,10 @@ function setBackSupports(objs) {
   objs.forEach(o => o.updateMatrixWorld(true));
   const meshes = []; objs.forEach(o => o.traverse(m => { if (m.isMesh && !m.isInstancedMesh) meshes.push(m); }));
   for (const m of meshes) {
+    if (m.userData.noLay) continue;   // (part of a deck, not what holds up the one over it: the lines between planks went back out of their own deck)
     _sbBox.setFromObject(m); if (_sbBox.isEmpty() || _sbBox.min.z > .15 || _sbBox.max.z <= LANE_BACK) continue;   // (all in front of the lane, or behind it already)
     if (!P.some(q => _sbBox.min.x >= q.x0 - .35 && _sbBox.max.x <= q.x1 + .35 && _sbBox.max.y < q.top - .12 && _sbBox.min.y < q.top - .4)) continue;
+    if (SEAM_FIX && _sbBox.max.z - _sbBox.min.z > 5) { const gy = groundAt((_sbBox.min.x + _sbBox.max.x) / 2 / S); if (gy != null && Math.abs(_sbBox.max.y - Y(gy)) < .4) continue; }   // (the floor itself, a short stretch of it all under one ledge: slid back, you walked on air in front of it)
     const dz = _sbBox.max.z - LANE_BACK; _sbM.copy(m.parent.matrixWorld).invert();   // (that far back in the world, put in the parent's own terms)
     _sbA.set(0, 0, 0).applyMatrix4(_sbM); _sbB.set(0, 0, -dz).applyMatrix4(_sbM); m.position.add(_sbB.sub(_sbA)); m.updateMatrixWorld(true); n++;
   }
@@ -3285,7 +3302,7 @@ function setBackSupports(objs) {
 }
 function bakeStatic(objs, keep) {
   setBackSupports(objs);
-  const buckets = new Map(), dead = [];
+  const buckets = new Map(), farB = new Map(), noLayB = new Map(), backB = new Map(), split = SEAM_FIX && CLAY_WORLDS.has(world), dead = [];   // (farB, noLayB: what's marked far backdrop (nbFar), or not for clayLay to move (noLay), in meshes of their own that keep the mark; backB: in clay, what's wholly behind z -11. With it in one mesh with the ground, that counted as far off too: no shadows fell on it, and the creases of the wall behind showed through it as pale lines)
   objs.forEach(o => o.updateMatrixWorld(true));
   objs.forEach(o => o.traverse(m => {
     if (!m.isMesh || m.isInstancedMesh || keep.has(m) || Array.isArray(m.material)) return;
@@ -3293,12 +3310,12 @@ function bakeStatic(objs, keep) {
     for (const k of Object.keys(g.attributes)) if (!["position", "normal", "uv"].includes(k)) g.deleteAttribute(k);
     if (!g.attributes.uv || !g.attributes.normal) return;
     g.applyMatrix4(m.matrixWorld);
-    if (!buckets.has(m.material)) buckets.set(m.material, []);
-    buckets.get(m.material).push(g); dead.push(m);
+    const B = m.userData.nbFar === true ? farB : m.userData.noLay ? noLayB : split && (g.computeBoundingBox(), g.boundingBox.max.z < -11) ? backB : buckets; if (!B.has(m.material)) B.set(m.material, []);
+    B.get(m.material).push(g); dead.push(m);
   }));
   dead.forEach(m => m.parent.remove(m));
   objs.forEach(o => { if (!o.isMesh && !o.isPoints && !o.children.length) scene.remove(o); });
-  buckets.forEach((geos, mat) => { const merged = mergeGeometries(geos, false); if (merged) { const mesh = new THREE.Mesh(merged, mat); mesh.matrixAutoUpdate = false; scene.add(mesh); } });
+  for (const B of [buckets, backB, farB, noLayB]) B.forEach((geos, mat) => { const merged = mergeGeometries(geos, false); if (merged) { const mesh = new THREE.Mesh(merged, mat); mesh.matrixAutoUpdate = false; if (B === farB) mesh.userData.nbFar = true; if (B === noLayB) mesh.userData.noLay = true; scene.add(mesh); } });
 }
 // ───────────────────────────── the Caribbean rainforest (world 1) ─────────────────────────────
 // (the user, 2026-10-18: "set berry blade on a tropical island" ... "redo it with a focus on tropical forests like in puerto rico or
@@ -4222,7 +4239,8 @@ function jag(geo, rng, amt) {                        // rough up a rock: push ea
   const p = geo.attributes.position, seen = new Map();
   for (let i = 0; i < p.count; i++) {
     const key = `${p.getX(i).toFixed(3)},${p.getY(i).toFixed(3)},${p.getZ(i).toFixed(3)}`;
-    if (!seen.has(key)) seen.set(key, [(rng() - .5) * amt, (rng() - .5) * amt, (rng() - .5) * amt]);
+    if (!seen.has(key)) { const d = [(rng() - .5) * amt, (rng() - .5) * amt, (rng() - .5) * amt], k1 = SEAM_FIX ? "at " + [p.getX(i), p.getY(i), p.getZ(i)].map(v => Math.round(v * 500) + 0).join() : key;   // (at: the same place, whatever its sign: a cone's or a pillar's seam is at 0 and at -0, and pushed two ways it split open down its front)
+      if (!seen.has(k1)) seen.set(k1, d); seen.set(key, seen.get(k1)); }
     const d = seen.get(key); p.setXYZ(i, p.getX(i) + d[0], p.getY(i) + d[1], p.getZ(i) + d[2]);
   }
   geo.computeVertexNormals(); return geo;
@@ -4302,19 +4320,21 @@ function buildWaves(k = 0, seed = k) {
   // platforms: sea stacks out of the water, vermilion piers on posts (with paper lanterns, lit after sunset)
   const lamps = [], halos = [], mHalo = new THREE.MeshBasicMaterial({ map: haloTex(), color: "#ffc46a", transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
   const footAt = x => overGap(x) ? WY - 1.5 : Y(groundAt(x) ?? GROUND) - .1;           // a post or a stack's foot: on the ground below it, or down in the sea
+  const plankLine = (x, y, z, d) => { const m = at(mk(SEAM_FIX ? new THREE.BoxGeometry(.05, .16, d - .36) : new THREE.BoxGeometry(.05, .03, d), null, { mat: mPlank, ol: 0 }), x, y + (SEAM_FIX ? -.035 : .005), z); m.userData.noLay = SEAM_FIX; return m; };   // (the line between two planks: short of the deck's edges, where they stuck out like thorns)
+  const sunkIn = SEAM_FIX ? .16 : 0;                  // (posts stop short under the deck, beams run up into it: their tops came through it in red spots, and sky showed over the beams)
   const woodLook = (kind, pa, pb, ty) => {             // a floor that isn't the shore (the hand-made waves): the scaffold's deck, the ship's, the crow's nest, the dock over the sea, a slab of rock on posts
     const x0 = X(Math.max(pa, -900)), x1 = X(Math.min(pb, WORLD + 900)), w = x1 - x0, cx = (x0 + x1) / 2, R2 = rngF(5311 + seed * 7 + Math.round(pa));
     const [z0, z1] = kind === "nest" ? [-1.6, 1.6] : kind === "scaf" ? [-1.55, 1.55] : kind === "dock" ? [-2.6, 2.6] : [-3.3, 3.1], d = z1 - z0, zc = (z0 + z1) / 2;
     if (kind === "slab") {                            // the ledge out on the cliff: rock, held up from below on wooden posts
-      scene.add(at(new THREE.Mesh(jag(new THREE.BoxGeometry(w + .3, 1.5, 6.8, Math.max(2, Math.round(w / 1.5)), 2, 3), R2, .22), rockM), cx, ty - .8, 0));
+      scene.add(at(new THREE.Mesh(jag(new THREE.BoxGeometry(w + .3, 1.5, 6.8, Math.max(2, Math.round(w / 1.5)), 2, 3), R2, .22), rockM), cx, ty - (SEAM_FIX ? 1.08 : .8), 0));   // (its top well under the turf's: it came up through it in red patches)
       scene.add(at(mk(new THREE.BoxGeometry(w, .32, 6.6), null, { mat: mSand, ol: 0 }), cx, ty - .16, 0));
       for (let x = x0 + 1.2; x < x1 - .6; x += 4.6) [-2.2, 1.9].forEach(z => scene.add(at(mk(new THREE.CylinderGeometry(.22, .26, 16, 8), null, { mat: mPost, ol: 0 }), x + R2() * .4, ty - 9.2, z)));
       return; }
     scene.add(at(mk(new THREE.BoxGeometry(w, .24, d), null, { mat: mDeck, ol: 0 }), cx, ty - .12, zc));
-    for (let x = x0 + .3; x < x1 - .1; x += .45) scene.add(at(mk(new THREE.BoxGeometry(.05, .03, d), null, { mat: mPlank, ol: 0 }), x, ty + .005, zc));   // (the planks)
-    [z0, z1].forEach(z => scene.add(at(mk(new THREE.BoxGeometry(w + .1, .18, .16), null, { mat: kind === "deck" ? mPlank : mPost, ol: 0 }), cx, ty - .3, z)));   // (the beams along it)
+    for (let x = x0 + .3; x < x1 - .1; x += .45) scene.add(plankLine(x, ty, zc, d));   // (the planks)
+    [z0, z1].forEach(z => scene.add(at(mk(new THREE.BoxGeometry(w + .1, .18 + sunkIn, .16), null, { mat: kind === "deck" ? mPlank : mPost, ol: 0 }), cx, ty - .3 + sunkIn / 2, z)));   // (the beams along it)
     if (kind === "deck") {                            // the S.S. Pineapple's deck: a bulwark along the back, a rail on top of it
-      scene.add(at(mk(new THREE.BoxGeometry(w, .55, .2), null, { mat: mPlank, ol: 0 }), cx, ty + .27, z0 + .1));
+      scene.add(at(mk(new THREE.BoxGeometry(w, SEAM_FIX ? .75 : .55, .2), null, { mat: mPlank, ol: 0 }), cx, ty + (SEAM_FIX ? .17 : .27), z0 + .1));
       scene.add(at(mk(new THREE.BoxGeometry(w, .12, .34), null, { mat: mDeck, ol: 0 }), cx, ty + .6, z0 + .1));
       return; }
     if (kind === "nest") {                            // the crow's nest: a rail of rope on posts, front and back
@@ -4323,9 +4343,9 @@ function buildWaves(k = 0, seed = k) {
       return; }
     const dock = kind === "dock", step = dock ? 2.8 : 3.3;   // a scaffold (or the dock): vermilion posts down to the ground (the sea), braced, lanterns on some
     let n = 0; for (let x = x0 + .25; x < x1; x += step, n++) {
-      const pf = dock ? WY - 1.5 : footAt(x / S), ph = ty - pf;
+      const pf = dock ? WY - 1.5 : footAt(x / S), ph = ty - pf - sunkIn;
       [z0 + .12, z1 - .12].forEach(z => { scene.add(at(mk(new THREE.CylinderGeometry(.1, .12, ph, 8), null, { mat: mPost, ol: 0 }), x, pf + ph / 2, z)); if (dock || overGap(x / S)) foamBits.push([x, z, .45]); });
-      if (!dock && n % 2 === 0 && x + step < x1) { const br = mk(new THREE.BoxGeometry(.08, Math.hypot(step, 1.6), .08), null, { mat: mPost, ol: 0 }); br.rotation.z = Math.atan2(step, 1.6); at(br, x + step / 2, ty - 1.2, z1 - .12); scene.add(br); }   // (a brace across)
+      if (!dock && n % 2 === 0 && x + step < x1 && (!SEAM_FIX || ph > 2 && ty - footAt((x + step) / S) > 2)) { const br = mk(new THREE.BoxGeometry(.08, Math.hypot(step, 1.6), .08), null, { mat: mPost, ol: 0 }); br.rotation.z = Math.atan2(step, 1.6); at(br, x + step / 2, ty - 1.2, z1 - .12); scene.add(br); }   // (a brace across, from post to post: under a high deck with none it hung in the air)
       if (n % 3 === 1) { const L = new THREE.Mesh(new THREE.CapsuleGeometry(.13, .14, 4, 8), mLampOff); at(L, x, ty + .74, z0 + .12); scene.add(L); lamps.push(L); keep.add(L);
         scene.add(at(mk(new THREE.CylinderGeometry(.08, .08, .95, 6), null, { mat: mPost, ol: 0 }), x, ty + .3, z0 + .12));
         const H = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.6), mHalo); at(H, x, ty + .74, z0 + .2); scene.add(H); keep.add(H); halos.push(H); }
@@ -4359,11 +4379,11 @@ function buildWaves(k = 0, seed = k) {
       if (over) for (let i = 0; i < 6; i++) { const a = i / 6 * TAU; foamBits.push([cx + Math.cos(a) * w * .46, Math.sin(a) * w * .46, R(.35, .6)]); }
     } else {
       scene.add(at(mk(new THREE.BoxGeometry(w, .2, 2.3), null, { mat: mDeck, ol: 0 }), cx, top - .1, 0));
-      for (let x = -w / 2 + .3; x < w / 2 - .1; x += .45) scene.add(at(mk(new THREE.BoxGeometry(.05, .03, 2.3), null, { mat: mPlank, ol: 0 }), cx + x, top + .005, 0));
-      scene.add(at(mk(new THREE.BoxGeometry(w + .2, .14, .14), null, { mat: mPost, ol: 0 }), cx, top - .26, -1.08));
-      scene.add(at(mk(new THREE.BoxGeometry(w + .2, .14, .14), null, { mat: mPost, ol: 0 }), cx, top - .26, 1.08));
+      for (let x = -w / 2 + .3; x < w / 2 - .1; x += .45) scene.add(plankLine(cx + x, top, 0, 2.3));
+      scene.add(at(mk(new THREE.BoxGeometry(w + .2, .14 + sunkIn / 2, .14), null, { mat: mPost, ol: 0 }), cx, top - .26 + sunkIn / 4, -1.08));
+      scene.add(at(mk(new THREE.BoxGeometry(w + .2, .14 + sunkIn / 2, .14), null, { mat: mPost, ol: 0 }), cx, top - .26 + sunkIn / 4, 1.08));
       [-1, 1].forEach(sx => [-1, 1].forEach(sz => {
-        const px = cx + sx * (w / 2 - .18), pf = footAt(px / S), ph = top - pf + (sz < 0 ? .95 : 0);
+        const px = cx + sx * (w / 2 - .18), pf = footAt(px / S), ph = top - pf + (sz < 0 ? .95 : -sunkIn);
         scene.add(at(mk(new THREE.CylinderGeometry(.09, .1, ph, 8), null, { mat: mPost, ol: 0 }), px, pf + ph / 2, sz * 1.08));
         if (overGap(px / S)) foamBits.push([px, sz * 1.08, .45]);
         if (sz < 0 && sx > 0) { const L = new THREE.Mesh(new THREE.CapsuleGeometry(.13, .14, 4, 8), mLampOff); at(L, px, top + .74, -1.08); scene.add(L); lamps.push(L); keep.add(L);
@@ -4386,11 +4406,11 @@ function buildWaves(k = 0, seed = k) {
   const slots = (step, m0, m1, salt) => { const o = []; for (let j = Math.floor((ox - m0) / step); j * step <= ox + WX + m1; j++) { const rs = rngF(salt + j * 131 + wrow * 7919); o.push([j * step - ox, rs, (a, b) => a + rs() * (b - a), j]); } return o; };   // [its x here, its own rng, R, slot]
   const lowAt = lx => { const c = Math.floor((lx + ox) / WX) + 1, q = STAGES.find(s2 => s2 && s2.cell === ST.cell[0] + c && !s2.cut && !s2.arena); return !!(q && q.lowWaves); };   // (lowWaves where that bit of sea is, not where you are)
   // out at sea: sea stacks with foam round them, the big curling waves, mountains on the horizon
-  const rocksFar = [];
+  const rocksFar = [], inHull = SEAM_FIX && (ST.set || []).some(q => q.k === "cabin");   // (inHull: inside the ship, no sea rocks: they came up through the floor in front, and showed through the wall)
   if (WA) for (const [x0, rs, Rs] of slots(11, 40, 40, 3301)) { const x = x0 + Rs(0, 8), z = -Rs(7, 26), h = Rs(1.5, 4.5), r = Rs(.8, 2);
     scene.add(at(new THREE.Mesh(jag(new THREE.CylinderGeometry(r * .55, r, h + 2, 7, 3), rs, r * .3), rockM), x, WY + h / 2 - 1, z));
     rocksFar.push([x, z, r]); for (let j = 0; j < 7; j++) { const a = j / 7 * TAU; foamBits.push([x + Math.cos(a) * r * 1.05, z + Math.sin(a) * r * 1.05, r * .7]); } }
-  else for (let i = 0; i < 7; i++) {
+  else if (!inHull) for (let i = 0; i < 7; i++) {
     const x = R(-8, WX + 10), z = -R(7, 26), h = R(1.5, 4.5), r = R(.8, 2);
     scene.add(at(new THREE.Mesh(jag(new THREE.CylinderGeometry(r * .55, r, h + 2, 7, 3), rng, r * .3), rockM), x, WY + h / 2 - 1, z));
     rocksFar.push([x, z, r]); for (let j = 0; j < 7; j++) { const a = j / 7 * TAU; foamBits.push([x + Math.cos(a) * r * 1.05, z + Math.sin(a) * r * 1.05, r * .7]); }
@@ -4428,9 +4448,9 @@ function buildWaves(k = 0, seed = k) {
   if (!WA || ox === 7 * WX) { cliff(WX + 9, -23, 14, 7, 3); pagoda(WX + 8, WY + 6.3, -23, 1.1, 2); pine(WX + 3.5, WY + 5.6, -21, 1); pine(WX + 13, WY + 6.4, -24, 1.1); }
   const topElev = Math.max(...STAGES.map(q => q.elev || 0)), yA = (topElev - (ST.elev || 0)) * ROW_RISE * S, col = ST.cell ? +ST.cell.slice(1) : 0;
   if (col >= 3 && yA > 1) {                           // from where the climb starts: the high cliffs ahead, the shrine on top
-    const r3 = rngF(901 + seed), R3 = (a, b) => a + r3() * (b - a), hTop = Math.min(yA, 12);
+    const r3 = rngF(901 + seed), R3 = (a, b) => a + r3() * (b - a), hTop = Math.min(yA, 12), nbU = SEAM_FIX ? nbOf(seed) : null, deepF = SEAM_FIX && (ST.elev || 0) > 0 ? 20 : 0, upF = nbU && nbU.up >= 0 ? Math.max(0, NB_TOP() + 4 - hTop) : 0;   // (upF, deepF: on up past the line where the room over this one takes over, and down past the one under it)
     if (WA) for (const [x0, rs, Rs] of slots(6, 60, 60, 3313)) { if (x0 + ox < 3 * WX - 4) continue; const ww = Rs(6, 10), x = x0 + Rs(0, 3), z = -Rs(34, 50), hh = hTop - WY + Rs(-2.2, .4);   // (one long wall of them, from where the climb starts on to the drawing's end)
-      scene.add(at(new THREE.Mesh(jag(new THREE.CylinderGeometry(ww * .42, ww * .62, hh, 7, 6), rs, ww * .16), rockM), x, WY + hh / 2 - .6, z)); }
+      scene.add(at(new THREE.Mesh(jag(new THREE.CylinderGeometry(ww * (upF ? .55 : .42), ww * (upF ? .68 : .62), hh + upF + deepF, 7, 6), rs, ww * .16), rockM), x, WY + (hh + upF - deepF) / 2 - .6, z)); if (SEAM_FIX) { scene.children[scene.children.length - 1].userData.nbFar = true; } }   // (nbFar: far backdrop, drawn whole and only by the room you're in. Cut at each room's line, the ones above ended in the air)
     if (!WA) for (let i = 0; i < 9; i++) { const ww = R3(4, 8), x = R3(WX - 4, WX + 28), z = -R3(34, 50), hh = hTop - WY + R3(-2.2, .4) - (x < WX + 2 ? R3(1.5, 3.5) : 0);
       scene.add(at(new THREE.Mesh(jag(new THREE.CylinderGeometry(ww * .42, ww * .62, hh, 7, 6), r3, ww * .16), rockM), x, WY + hh / 2 - .6, z)); }
     if (!WA || ox === 7 * WX) { scene.add(at(new THREE.Mesh(jag(new THREE.BoxGeometry(28, 2.6, 12, 7, 2, 3), r3, .45), rockM), WX + 15, hTop - 1.9, -42));       // the plateau up top: turf, pines, the shrine's pagoda (the drawing's end)
@@ -4563,7 +4583,7 @@ function buildWaves(k = 0, seed = k) {
   // foreground rocks the waves crash against
   const fgRocks = [];
   if (WA) for (const [x0, rs, Rs] of slots(12, 6, 10, 3319)) { const x = x0 + Rs(0, 5), r = Rs(.7, 1.3), z = Rs(5.4, 7.4); scene.add(at(new THREE.Mesh(jag(new THREE.DodecahedronGeometry(r, 0).scale(1.3, 1, 1), rs, r * .35), rockM), x, WY + r * .35, z)); fgRocks.push([x, z, r, Rs(0, 5)]); for (let j = 0; j < 6; j++) { const a = j / 6 * TAU; foamBits.push([x + Math.cos(a) * r * 1.3, z + Math.sin(a) * r, r * .6]); } }
-  else for (let x = -4; x < WX + 8; x += R(9, 15)) { const r = R(.7, 1.3), z = R(5.4, 7.4); scene.add(at(new THREE.Mesh(jag(new THREE.DodecahedronGeometry(r, 0).scale(1.3, 1, 1), rng, r * .35), rockM), x, WY + r * .35, z)); fgRocks.push([x, z, r, R(0, 5)]); for (let j = 0; j < 6; j++) { const a = j / 6 * TAU; foamBits.push([x + Math.cos(a) * r * 1.3, z + Math.sin(a) * r, r * .6]); } }
+  else if (!inHull) for (let x = -4; x < WX + 8; x += R(9, 15)) { const r = R(.7, 1.3), z = R(5.4, 7.4); scene.add(at(new THREE.Mesh(jag(new THREE.DodecahedronGeometry(r, 0).scale(1.3, 1, 1), rng, r * .35), rockM), x, WY + r * .35, z)); fgRocks.push([x, z, r, R(0, 5)]); for (let j = 0; j < 6; j++) { const a = j / 6 * TAU; foamBits.push([x + Math.cos(a) * r * 1.3, z + Math.sin(a) * r, r * .6]); } }
   // the foam: flat cream patches riding the swell wherever the sea meets rock, posts or shore
   const foam = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 6), mFoam, foamBits.length); scene.add(foam); keep.add(foam);
   // spray: drops thrown up when a wave breaks or slaps a rock (a small pool, recycled)
@@ -5345,9 +5365,10 @@ function wavesSet(P, g, s, rng, R) {
     for (let i = 0; i < N; i++) { const u = i / N, [xa, xb] = xs((i + 1) / N), z1 = zf(u), z0 = -6.2, w = X(xb - xa), cx = LX((xa + xb) / 2), cy = LY(y0 + (i + .5) * bh);
       put(box(w, bh * S + .02, z1 - z0, i === 0 ? mStripe : i === 2 ? mTrim : (i + 1) / N > wl - .04 ? mKeel : i % 2 ? mHull : mHull2, .02), cx, cy, (z0 + z1) / 2);
       if (i > 1) put(box(w + .02, .05, .06, mPlank), cx, LY(y0 + i * bh), z1 + .02);   // (the seams between the strakes)
-      if (i === 4 || i === 8 || i === 12) { const mBr = toon("#e0b04a"), mGl = new THREE.MeshBasicMaterial({ color: "#22263a" }); for (let x = xa + 260; x < xb - 200; x += 380) { put(mk(new THREE.TorusGeometry(.32, .07, 6, 16), null, { mat: mBr, ol: .01 }), LX(x), cy, z1 + .04); put(new THREE.Mesh(new THREE.CircleGeometry(.3, 14), mGl), LX(x), cy, z1 + .03); } } }   // (her portholes)
-    const nmM = toon("#ffffff"); nmM.map = tex(1024, 72, (c, w, h) => { c.fillStyle = "#f2c84b"; c.fillRect(0, 0, w, h); c.fillStyle = "#1f2a44"; c.font = "900 54px sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText("S.S. PINEAPPLE", w / 2, h / 2 + 3); });
-    put(new THREE.Mesh(new THREE.PlaneGeometry(11, bh * S * .9), nmM), LX(S1.name), LY(y0 + bh * .5), zf(0) + .02);   // (her name along the yellow stripe)
+      if (i === 4 || i === 8 || i === 12) { const mBr = toon("#e0b04a"), mGl = new THREE.MeshBasicMaterial({ color: "#22263a" }); for (let x = xa + 260; x < xb - 200; x += 380) { if (SEAM_FIX && Math.abs(x - WORLD * 2 - 1280) < 200 && Math.abs(y0 + (i + .5) * bh - ROW_H * 2 - 290) < 200) continue; /* (not under Cuss' picture: its ring came through his face) */ put(mk(new THREE.TorusGeometry(.32, .07, 6, 16), null, { mat: mBr, ol: .01 }), LX(x), cy, z1 + .04); put(new THREE.Mesh(new THREE.CircleGeometry(.3, 14), mGl), LX(x), cy, z1 + .03); } } }   // (her portholes)
+    const nmM = toon("#ffffff"); nmM.map = tex(1024, 72, (c, w, h) => { if (!SEAM_FIX) { c.fillStyle = "#f2c84b"; c.fillRect(0, 0, w, h); } c.fillStyle = "#1f2a44"; c.font = "900 54px sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText("S.S. PINEAPPLE", w / 2, h / 2 + 3); });
+    if (SEAM_FIX) { nmM.transparent = true; nmM.alphaTest = .05; }   // (the letters alone: on its own yellow, the board's edge showed on the stripe)
+    put(new THREE.Mesh(new THREE.PlaneGeometry(11, bh * S * .9), nmM), LX(S1.name), LY(y0 + bh * .5), zf(0) + (SEAM_FIX ? .14 : .02));   // (her name along the yellow stripe)
     { const dk = toon("#ffffff"); dk.transparent = true; dk.alphaTest = .05;   // Cuss himself, big on her side where C3 looks at her (the user, 2026-10-28: "put a cuss decal on the side of the boat, real big and visible in c3"): his face in a ring, his name on a banner under it
       dk.map = tex(1024, 1024, (c, w, h) => { const pr = bossPortrait(), cx = w / 2, cy = h * .45, r = w * .38;
         c.fillStyle = "#f2c84b"; c.beginPath(); c.arc(cx, cy, r + 30, 0, TAU); c.fill(); c.fillStyle = "#fff4dc"; c.beginPath(); c.arc(cx, cy, r, 0, TAU); c.fill();
@@ -5356,7 +5377,7 @@ function wavesSet(P, g, s, rng, R) {
         c.fillStyle = "#c8402c"; c.beginPath(); c.moveTo(w * .1, h * .8); c.lineTo(w * .9, h * .8); c.lineTo(w * .84, h * .875); c.lineTo(w * .9, h * .95); c.lineTo(w * .1, h * .95); c.lineTo(w * .16, h * .875); c.closePath(); c.fill();
         c.fillStyle = "#fff4dc"; c.font = "900 120px sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(shBoss().name || "CUSS", w / 2, h * .878, w * .62); });
       const dy = ROW_H * 2 + 290, u = (dy - y0) / (S1.keel - y0), dm = new THREE.Mesh(new THREE.PlaneGeometry(8.4, 8.4), dk);   // (all of it below her bulging top strakes, in C3's view)
-      dm.rotation.x = Math.atan(1.4 / ((S1.keel - y0) * S)); put(dm, LX(WORLD * 2 + 1280), LY(dy), zf(u) + .14); }   // (leaning back with her hull, a hair in front of its strakes)
+      dm.rotation.x = Math.atan(1.4 / ((S1.keel - y0) * S)); put(dm, LX(WORLD * 2 + 1280), LY(dy), zf(u) + (SEAM_FIX ? .4 : .14)); }   // (leaning back with her hull, a hair in front of its strakes)
     beam(LX(S1.x0 + 20), LY(S1.y - 10), LX(S1.x0 - 640), LY(S1.y - 150), .4, .13, mDeck);   // (the bowsprit)
     post(LX(S1.mast), LY(S1.y), LY(-360), -1.95, .3, mDeck); post(LX(S1.fore), LY(S1.y), LY(S1.nest[2]), -1.95, .22, mDeck);   // (the main mast, up out of sight; the foremast up to the crow's nest)
     [[S1.fore, -1], [S1.mast, 1]].forEach(([mx, sd]) => beam(LX(mx), LY(S1.nest[2] + 220), LX(mx + sd * 520), LY(S1.nest[2] + 8), -1.55, .09, mDeck));   // (braces under the nest)
@@ -5392,13 +5413,14 @@ function wavesSet(P, g, s, rng, R) {
     return true;
   }
   if (P.k === "rocks") {                             // the rock behind (the hand-made waves): one formation per row in the world's drawing (W1.rocks), each screen drawing what of it it can
-    const row = (st.cell || "A")[0], vx0 = o.x - 760, vx1 = o.x + WORLD + 760, bot = Math.min(WM.WY - 2, -14);   // see, column by column from the formation's own start, so the screen next door has the very same rock where they meet
-    for (const Q of W1.rocks || []) { if (Q.row !== row || Q.x1 < vx0 || Q.x0 > vx1) continue; const z = Q.z ?? -6, mid = (Q.x0 + Q.x1) / 2, half = (Q.x1 - Q.x0) / 2;
+    const row = (st.cell || "A")[0], vx0 = o.x - 760, vx1 = o.x + WORLD + 760, bot0 = Math.min(WM.WY - 2, -14), nbR = SEAM_FIX ? nbOf(s) : null, under = nbR && nbR.dn >= 0 ? "ABCD"["ABCD".indexOf(row) + 1] : null;   // see, column by column from the formation's own start, so the screen next door has the very same rock where they meet
+    for (const Q of W1.rocks || []) { const low = Q.row === under; if ((Q.row !== row && !low) || Q.x1 < vx0 || Q.x0 > vx1) continue; const bot = low ? bot0 - ROW_H * S : bot0, z = Q.z ?? -6, mid = (Q.x0 + Q.x1) / 2, half = (Q.x1 - Q.x0) / 2;
       for (let x = Q.x0, k = 0; x < Q.x1; k++) { const rs = rngF(Q.salt * 1009 + k * 977), Rs = (a, b) => a + rs() * (b - a), w = Rs(170, 330), xc = x + w / 2, u = (xc - Q.x0) / (Q.x1 - Q.x0);
         const tp = Q.steps ? Q.top + Math.floor((1 - u) * 6) * 100 + Rs(-15, 15) : Q.spire ? Q.top + Math.pow(Math.abs(xc - mid) / half, 1.4) * 320 + Rs(-20, 20) : Q.top + Rs(-45, 55);
+        const tq = low ? Math.max(tp, GROUND - ROW_H + SEAM_T - 30 - (tp & 15)) + ROW_H : tp;   // (low: the row under this one's, just the tops of them that come up past the line between the rooms: each cut level there, you saw in over them, a slit all along)
         const d = Rs(3.2, 4.6), zz = z + Rs(-.6, .6), ww = w * S + .3; x += w * Rs(.82, .96); if (xc + w < vx0 || xc - w > vx1) continue;
-        const h = Y(tp) - bot; put(new THREE.Mesh(jag(new THREE.BoxGeometry(ww, h, d, Math.max(1, Math.round(ww / 1.6)), Math.max(1, Math.round(h / 1.8)), 2), rs, .32), rockM), LX(xc), bot + h / 2, zz); }
-      if (Q.cave !== undefined && Q.home === st.cell) wavesSet({ k: "crag", x0: Q.cave, x1: Q.cave, top: Q.top, z, cave: Q.cave }, g, s, rng, R); }   // (the beps' cave mouth, in its own screen)
+        const h = Y(tq) - bot; put(new THREE.Mesh(jag(new THREE.BoxGeometry(ww, h, d, Math.max(1, Math.round(ww / 1.6)), Math.max(1, Math.round(h / 1.8)), 2), rs, .32), rockM), LX(xc), bot + h / 2, zz); }
+      if (!low && Q.cave !== undefined && Q.home === st.cell) wavesSet({ k: "crag", x0: Q.cave, x1: Q.cave, top: Q.top, z, cave: Q.cave }, g, s, rng, R); }   // (the beps' cave mouth, in its own screen)
     return true;
   }
   if (P.k === "crag") {                              // the cliffs behind: rock in great jagged columns, sand (turf) on top; stepped, a spire, the beps' cave in it
@@ -5409,7 +5431,7 @@ function wavesSet(P, g, s, rng, R) {
       put(rk(w * S + .3, h, d, .32), X(xc), bot + h / 2, zz); x += w * R(.82, .96); }   // (the waves' own rock; no sand on top: only the ledges you stand on have it)
     if (P.cave !== undefined) { const cxv = X(P.cave), gy = Y(groundAt(P.cave) ?? GROUND), zf = z + 2.35, aw = 2.5, ah = 2.9;   // the beps' cave: a dark mouth in the rock, at the floor
       const sh = new THREE.Shape(); sh.moveTo(-aw / 2, 0); sh.lineTo(-aw / 2, ah - aw / 2); sh.absarc(0, ah - aw / 2, aw / 2, Math.PI, 0, true); sh.lineTo(aw / 2, 0); sh.closePath();
-      put(new THREE.Mesh(new THREE.ShapeGeometry(sh), new THREE.MeshBasicMaterial({ color: "#14121c" })), cxv, gy, zf);
+      put(new THREE.Mesh(new THREE.ShapeGeometry(sh), new THREE.MeshBasicMaterial({ color: "#14121c" })), cxv, gy, zf + (SEAM_FIX ? .16 : 0));
       put(rk(aw + 1.6, ah + 1.2, 1.4, .25), cxv, gy + (ah + 1.2) / 2 - .2, zf - .75);
       for (let i = 0; i < 7; i++) put(new THREE.Mesh(jag(new THREE.DodecahedronGeometry(R(.25, .5), 0), rng, .12), rockM), cxv + R(-1.9, 1.9), gy + R(0, .3), zf + R(.1, .7)); }
     return true;
@@ -5462,7 +5484,8 @@ function wavesSet(P, g, s, rng, R) {
     const x = X(P.x), gy = Y(groundAt(P.x) ?? GROUND), z = P.z ?? -3.2, top = P.top !== undefined ? Y(P.top) : gy + 6.4, aw = 3.2, ah = 3.6, mW = toon("#7a4f2a"), mW2 = toon("#5e3a1e"), mIron = toon("#4a4650");
     put(rk(10, top - gy + .4, 1.4, .35), x, (gy + top) / 2, z - .75);   // (the rock face it's cut into)
     const sh = new THREE.Shape(); sh.moveTo(-aw / 2, 0); sh.lineTo(-aw / 2, ah - aw / 2); sh.absarc(0, ah - aw / 2, aw / 2, Math.PI, 0, true); sh.lineTo(aw / 2, 0); sh.closePath();
-    put(new THREE.Mesh(new THREE.ShapeGeometry(sh, 16), new THREE.MeshBasicMaterial({ color: P.out ? "#d8eef2" : "#110e16" })), x, gy, z + .02);   // (out: the way back out, daylight in it)
+    put(new THREE.Mesh(new THREE.ShapeGeometry(sh, 16), new THREE.MeshBasicMaterial({ color: P.out ? "#d8eef2" : "#110e16" })), x, gy, z + (SEAM_FIX ? .26 : .02));   // (clear of the rock's lumps, which came through it)
+      // (out: the way back out, daylight in it)
     [-1, 1].forEach(d => post(x + d * (aw / 2 + .12), gy - .05, gy + ah + .15, z + .18, .19, mW));   // (the frame: two props and a cap)
     put(box(aw + 1.1, .38, .5, mW, .02), x, gy + ah + .2, z + .2); put(box(aw + .5, .2, .42, mW2, .02), x, gy + ah - .12, z + .22);
     put(box(1.5, .5, .1, toon("#e8d9a8"), .02), x, gy + ah + .75, z + .3);   // (a board over it)
@@ -5573,16 +5596,17 @@ function homeRoom(g, s, PL, ghost) {                  // one of her rooms into g
   const nb = homeNbrs(s), nbL = nb.find(q => q[1] < 0), nbR = nb.find(q => q[1] > 0), xa = nbL ? .7 : -2, xb = nbR ? WX + .7 : WX + 2, xw = xb - xa, xc = (xa + xb) / 2, rk = xw / (WX + 4);   // (its floor, walls and ceiling: to the middle of the wall to a room next door)
   const mFloor = toon("#ffffff"); mFloor.map = plankTex("#9a6a40", "#5e3a20", 10).clone(); mFloor.map.repeat.set(WX / 6 * rk, 1.6); mFloor.map.needsUpdate = true;
   g.add(at(new THREE.Mesh(new THREE.BoxGeometry(xw, -FBo, 11.2), mFloor), xc, FBo / 2, .7));   // the floor: boards, down to the room below's ceiling
+  const sunk = SEAM_FIX ? .4 : 0;                     // (the wall and its skirting on down into the floor: standing just on it, a line of daylight showed between)
   const wallBottom = kind === "bedroom" ? HOME_C.paper2 : HOME_C.woodD, wallTop = kind === "bedroom" ? HOME_C.paper : HOME_C.wood;
   const mWainL = toon("#ffffff"); mWainL.map = plankTex(wallBottom, kind === "bedroom" ? "#2f6a2c" : "#3b2414", 14, true).clone(); mWainL.map.repeat.set(WX / 5 * rk, 1); mWainL.map.needsUpdate = true;
   const mWainU = toon("#ffffff"); mWainU.map = plankTex(wallTop, kind === "bedroom" ? "#3a7a38" : "#6b4428", 10, true).clone(); mWainU.map.repeat.set(WX / 7 * rk, 1); mWainU.map.needsUpdate = true;
-  g.add(at(new THREE.Mesh(new THREE.BoxGeometry(xw, 3.2, .3), mWainL), xc, 1.6, -4.85));   // the back wall: a dado of dark boards...
+  g.add(at(new THREE.Mesh(new THREE.BoxGeometry(xw, 3.2 + sunk, .3), mWainL), xc, 1.6 - sunk / 2, -4.85));   // the back wall: a dado of dark boards...
   g.add(at(new THREE.Mesh(new THREE.BoxGeometry(xw, top - 3.2 + .1, .3), mWainU), xc, 3.2 + (top - 3.2) / 2, -4.9));   // ...lighter boards (her bedroom: green) up to the ceiling
   g.add(at(mk(new THREE.BoxGeometry(xw, .22, .3), null, { mat: toon(HOME_C.trim), ol: 0 }), xc, 3.25, -4.7));   // (the rail between)
   if (kind === "bedroom") for (let x = 2; x < WX; x += 3.2) for (let y = 4.4; y < top - .6; y += 2.4) { const lf = homeLeaf(.7, .26, toon(HOME_C.pink)); lf.rotation.z = (x * 7 + y * 3) % 1 > .5 ? .5 : -.5; at(lf, x + (y % 4.8 > 2.4 ? 1.6 : 0), y + .35, -4.72); g.add(lf); }   // (pink leaves printed on the green)
   const mCeil = toon(HOME_C.woodD); g.add(at(mk(new THREE.BoxGeometry(xw, 16, 11.4), null, { mat: mCeil, ol: 0 }), xc, top + 8, .6));   // the ceiling (and the earth over it: no sky)
   for (let x = 1.2; x < WX; x += 5.5) g.add(at(mk(new THREE.BoxGeometry(.6, .55, 11), null, { mat: toon(HOME_C.trim), ol: 0 }), x, top - .27, .5));   // (its beams)
-  g.add(at(mk(new THREE.BoxGeometry(xw, .3, .4), null, { mat: toon(HOME_C.trim), ol: 0 }), xc, .15, -4.6));   // (the skirting)
+  g.add(at(mk(new THREE.BoxGeometry(xw, .3 + sunk, .4), null, { mat: toon(HOME_C.trim), ol: 0 }), xc, .15 - sunk / 2, -4.6));   // (the skirting)
   const rug = (x0, x1, z0 = -2.2, z1 = 3.6) => { const m = toon("#ffffff"); m.map = glosRugTex(); const r = new THREE.Mesh(new THREE.PlaneGeometry(X(x1 - x0), z1 - z0).rotateX(-Math.PI / 2), m); at(r, X((x0 + x1) / 2), .03, (z0 + z1) / 2); g.add(r); };
   if (st.rug) rug(st.rug[0], st.rug[1]);
   // each room's ends: C8 the crawl hole on the left (C7's earth beyond it) and the open door on; C9 that door again, Lossst's great door on the right; C10 that door, open, and its own wall
@@ -5850,41 +5874,43 @@ function shipCabin(P, g, s, R) {                    // inside the S.S. Pineapple
   put(box(w, top + 13 - gy, .2, toon("#3e2616"), 0), cx, (gy + top + 5) / 2, -3.7);   // (and boards behind them: in clay the planks round off at their edges, and the seams between them would show the sea)
   put(box(w, 8, 1, beam, 0), cx, top + 4.2, -1); for (let x = x0 + 3; x < x1; x += 6.5) { put(box(.55, .6, 6.8, beam), x, top - .25, -.3); put(box(.5, top - gy + 2, .5, beam), x, (gy + top) / 2 - 1, -3.1); }   // the ceiling, its beams, the ribs
   put(box(w, 9, 7.6, toon("#4a2e1a"), 0), cx, gy - 5.2, -.1); for (let y = gy - 1.6; y > gy - 9; y -= 1.1) put(box(w, .06, .05, beam, 0), cx, y, 3.72);   // the hull under the floor (not the sea: you're inside her), its planks' seams
-  for (let x = x0 + 6.2; x < x1 - 3; x += 6.5) { const y = gy + (top - gy) * .58; put(mk(new THREE.TorusGeometry(.62, .13, 8, 24), null, { mat: brass, ol: .02 }), x, y, -3.15); put(mk(new THREE.CircleGeometry(.6, 22), null, { mat: glass, ol: 0 }), x, y, -3.2); }   // portholes, the sea's light in them
+  const wx = (px, hw) => { if (!SEAM_FIX) return X(px); const k = Math.floor((X(px) - x0 - 3) / 6.5), a = x0 + 3 + k * 6.5 + .4 + hw; return Math.max(a, Math.min(a + 5.7 - 2 * hw, X(px))); };   // (what hangs on the wall, hw wide each way: moved along to clear the ribs, which cut through it)
+  const hung = !SEAM_FIX || sty !== "office" ? [] : [[wx(700, 1.6), 1.6], [wx(1900, 1.45), 1.45]];   // (no porthole over a picture)
+  for (let x = x0 + 6.2; x < x1 - 3; x += 6.5) { if (hung.some(([h, hw]) => Math.abs(h - x) < hw + .75)) continue; const y = gy + (top - gy) * .58; put(mk(new THREE.TorusGeometry(.62, .13, 8, 24), null, { mat: brass, ol: .02 }), x, y, -3.15); put(mk(new THREE.CircleGeometry(.6, 22), null, { mat: glass, ol: 0 }), x, y, -3.2); }   // portholes, the sea's light in them
   for (let x = x0 + 9.5; x < x1 - 3; x += 13) { put(box(.05, .9, .05, iron, 0), x, top - .9, -1.2); const l = put(mk(new THREE.CylinderGeometry(.22, .26, .5, 10), null, { mat: new THREE.MeshBasicMaterial({ color: "#ffd77a" }), ol: .02 }), x, top - 1.6, -1.2); put(box(.6, .1, .6, iron), x, l.position.y + .3, -1.2); }   // lanterns
   const crate = (x, y, z, k = 1) => { const m = put(new THREE.Mesh(new THREE.BoxGeometry(1.5 * k, 1.5 * k, 1.5 * k), new THREE.MeshLambertMaterial({ map: crateTex() })), x, y + .75 * k, z); return m; };
   const barrel = (x, y, z) => { put(mk(new THREE.CylinderGeometry(.62, .62, 1.5, 14), null, { mat: wd, ol: .02 }), x, y + .75, z); [.2, 1.3].forEach(h => put(mk(new THREE.CylinderGeometry(.66, .66, .12, 14), null, { mat: iron, ol: 0 }), x, y + h, z)); };
   if (sty === "hold") {                             // the hold: cargo, nets, the crew's sign, and a sign for the pads
     [[-1, -2.2], [3, -2.3], [11, -2.2], [24.5, -2.4], [33, -2.2], [45, -2.3], [57, -2.2]].forEach(([x, z], i) => { if (i % 2) { barrel(X(0) + x, gy, z); barrel(X(0) + x + 1.4, gy, z - .2); } else { crate(X(0) + x, gy, z); crate(X(0) + x + .2, gy + 1.5, z, .8); } });
-    const sg = plate("ALL THREE AT ONCE!\n· CUSS' ORDERS ·", 4.6, 1.5, "#f4e7c4", "#5e3a1e", 54); put(sg, X(1450), gy + 4.4, -3.1);
+    const sg = plate("ALL THREE AT ONCE!\n· CUSS' ORDERS ·", 4.6, 1.5, "#f4e7c4", "#5e3a1e", 54); put(sg, wx(1450, 2.3), gy + 4.4, -3.1);
     for (let i = 0; i < 12; i++) put(box(.04, 2.2, .04, toon("#c9b58a"), 0), X(300) + 14 + (i % 6) * .35, top - 1.4 - (i > 5 ? .1 : 0), -2.8);   // (a net hung from the beams)
   }
   if (sty === "office") {                           // Cuss' private room: his desk, his maps, his wheel on the wall, his portrait (of himself), a rug
     put(box(5, .3, 2, wd), X(700), gy + 1.6, -2.2); [[-2.2, -.7], [2.2, -.7], [-2.2, .7], [2.2, .7]].forEach(([dx, dz]) => put(box(.25, 1.6, .25, beam), X(700) + dx, gy + .8, -2.2 + dz));
     put(plate("TOP SECRET\nPLANS", 1.6, 1.1, "#f4e7c4", "#c0392b", 70), X(700) - .8, gy + 1.77, -2.1).rotation.x = -Math.PI / 2 + .25;
-    const map = plate("X MARKS\nMY SPOT", 3.2, 2.2, "#e8d8a8", "#7a4f2a", 60); put(map, X(700), gy + 4.6, -3.15);
-    const wh = new THREE.Group(); wh.position.set(X(1300), gy + 4.4, -3.1); g.add(wh); wh.add(mk(new THREE.TorusGeometry(1, .12, 8, 26), null, { mat: wd, ol: .02 })); for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4, sp = mk(new THREE.CylinderGeometry(.07, .07, 2.7, 6), null, { mat: wd, ol: .01 }); sp.rotation.z = a; wh.add(sp); } wh.add(mk(ball(.25, 10, 8), null, { mat: brass, ol: .01 }));
+    const map = plate("X MARKS\nMY SPOT", 3.2, 2.2, "#e8d8a8", "#7a4f2a", 60); put(map, wx(700, 1.6), gy + 4.6, -3.15);
+    const wh = new THREE.Group(); wh.position.set(wx(1300, 1.4), gy + 4.4, -3.1); g.add(wh); wh.add(mk(new THREE.TorusGeometry(1, .12, 8, 26), null, { mat: wd, ol: .02 })); for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4, sp = mk(new THREE.CylinderGeometry(.07, .07, 2.7, 6), null, { mat: wd, ol: .01 }); sp.rotation.z = a; wh.add(sp); } wh.add(mk(ball(.25, 10, 8), null, { mat: brass, ol: .01 }));
     const pt = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 3.2), new THREE.MeshBasicMaterial({ map: tex(320, 400, (c, W, H) => { c.fillStyle = "#3b6d8f"; c.fillRect(0, 0, W, H); c.fillStyle = "#2f5fb8"; c.fillRect(70, 260, 180, 140); c.fillStyle = "#f6f4ee"; for (let i = 0; i < 3; i++) c.fillRect(70, 280 + i * 36, 180, 12);
       c.beginPath(); c.arc(160, 170, 100, 0, Math.PI * 2); c.fill(); c.fillStyle = "#f7b21e"; c.beginPath(); c.ellipse(230, 190, 62, 26, 0, 0, Math.PI * 2); c.fill(); c.fillStyle = "#17151c"; c.beginPath(); c.arc(185, 140, 13, 0, 7); c.arc(135, 140, 13, 0, 7); c.fill();
-      c.fillStyle = "#d9a93a"; c.font = "900 34px sans-serif"; c.textAlign = "center"; c.fillText("ME", 160, 40); }) })); put(pt, X(1900), gy + 4.4, -3.15); put(box(2.9, 3.5, .1, brass, .02), X(1900), gy + 4.4, -3.25);
-    put(mk(new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2).scale(3.4, 1, 1.1), null, { mat: toon("#a83232"), ol: 0 }), X(1600), gy + .03, .4);
-    put(plate("CAPT. CUSS\nPRIVATE!!", 2.6, 1.2, "#2a4f9a", "#f4f2ea", 56), X(150), gy + 4.8, -3.15);
+      c.fillStyle = "#d9a93a"; c.font = "900 34px sans-serif"; c.textAlign = "center"; c.fillText("ME", 160, 40); }) })); put(pt, wx(1900, 1.45), gy + 4.4, -3.15); put(box(2.9, 3.5, .1, brass, .02), wx(1900, 1.45), gy + 4.4, -3.25);
+    put(mk(new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2).scale(3.4, 1, 1.1), null, { mat: toon("#a83232"), ol: 0 }), X(1600), gy + (SEAM_FIX ? .12 : .03), .4);
+    put(plate("CAPT. CUSS\nPRIVATE!!", 2.6, 1.2, "#2a4f9a", "#f4f2ea", 56), wx(150, 1.3), gy + 4.8, -3.15);
   }
   if (sty === "bed") {                              // his hidden bedroom: a bed that's a rowboat, a shelf of rubber ducks, a fishbowl, his hat rack, bunting, a mirror that agrees with him, a plush octopus, his treasure chest
-    const bx = X(700); put(mk(new THREE.CylinderGeometry(1.3, 1.3, 4.6, 16, 1, false, Math.PI / 2, Math.PI).rotateZ(Math.PI / 2), null, { mat: toon("#9c3a2e"), ol: .03 }), bx, gy + 1.3, -2.2);
+    const bx = X(700); put(mk(new THREE.CylinderGeometry(1.3, 1.3, 4.6, 16, 1, false, SEAM_FIX ? Math.PI : Math.PI / 2, Math.PI).rotateZ(Math.PI / 2), null, { mat: toon("#9c3a2e"), ol: .03 }), bx, gy + 1.3, -2.2);   // (the hull's lower half: it was the back half, seen from inside, so there was no boat)
     const bl = new THREE.Mesh(new THREE.BoxGeometry(4.2, .3, 2.3), new THREE.MeshLambertMaterial({ map: tex(128, 64, c => { for (let i = 0; i < 8; i++) { c.fillStyle = i % 2 ? "#f4f2ea" : "#d0473a"; c.fillRect(i * 16, 0, 16, 64); } }) })); put(bl, bx + .2, gy + 1.4, -2.2);
     put(mk(new THREE.BoxGeometry(1, .45, 1.6), null, { mat: toon("#f4f2ea"), ol: .02 }), bx - 1.6, gy + 1.7, -2.2);
-    put(plate("DO NOT DISTURB\n(NAPPING)", 2.4, 1, "#f4e7c4", "#2a4f9a", 52), bx, gy + 3.3, -3.15);
+    put(plate("DO NOT DISTURB\n(NAPPING)", 2.4, 1, "#f4e7c4", "#2a4f9a", 52), wx(700, 1.2), gy + 3.3, -3.15);
     put(box(5, .2, .8, wd), X(1350), gy + 3.4, -3); for (let i = 0; i < 6; i++) { const dx = X(1350) - 2 + i * .8, d = new THREE.Group(); d.position.set(dx, gy + 3.5, -2.9); g.add(d); d.add(at(mk(ball(.22, 10, 8).scale(1.1, .8, .9), null, { mat: toon("#ffd21f"), ol: .015 }), 0, .17, 0)); d.add(at(mk(ball(.15, 10, 8), null, { mat: toon("#ffd21f"), ol: .015 }), .12, .42, 0)); d.add(at(mk(new THREE.ConeGeometry(.06, .14, 6).rotateZ(-Math.PI / 2), null, { mat: toon("#f08a2a"), ol: 0 }), .3, .4, 0)); d.rotation.y = R(-.4, .4); }   // (rubber ducks, six of them)
     put(plate("MY DUCKS", 1.8, .5, "#5e3a1e", "#ffd21f", 70), X(1350), gy + 3.12, -2.55);
     put(box(1.2, 1.4, 1, wd), X(1000), gy + .7, -2.2); put(mk(ball(.55, 16, 12), null, { mat: new THREE.MeshLambertMaterial({ color: "#4fb8ec", transparent: true, opacity: .8 }), ol: .02 }), X(1000), gy + 1.95, -2.2); put(mk(new THREE.TorusGeometry(.3, .05, 8, 20).rotateX(Math.PI / 2), null, { mat: toon("#e6f6ff"), ol: .01 }), X(1000), gy + 2.47, -2.2); put(mk(ball(.15, 10, 8).scale(1.4, 1, .6), null, { mat: toon("#ff8a1a"), ol: .012 }), X(1000) + .1, gy + 1.95, -1.66); put(mk(new THREE.ConeGeometry(.11, .22, 6).rotateZ(-Math.PI / 2), null, { mat: toon("#ff8a1a"), ol: .01 }), X(1000) - .2, gy + 1.95, -1.66);   // (a fishbowl on the nightstand: blue water, a glass rim, his goldfish at the front so you see him)
     put(box(.12, 3.4, .12, beam), X(1700), gy + 1.7, -2.4); [["#f4f2ea", 3.4], ["#2a4f9a", 2.9], ["#c0392b", 2.4]].forEach(([c, y], i) => put(mk(new THREE.CylinderGeometry(.32, .36, .28, 14), null, { mat: toon(c), ol: .015 }), X(1700) + (i % 2 ? .35 : -.35), gy + y, -2.4));   // (his hat rack)
-    put(box(1.8, 2.6, .1, brass), X(2050), gy + 3.4, -3.2); put(plate("LOOKIN'\nGOOD,\nCAPTAIN", 1.5, 2.3, "#cfe9f2", "#2a4f9a", 70), X(2050), gy + 3.4, -3.1);   // (a mirror that agrees with him)
+    put(box(1.8, 2.6, .1, brass), wx(2050, .9), gy + 3.4, -3.2); put(plate("LOOKIN'\nGOOD,\nCAPTAIN", 1.5, 2.3, "#cfe9f2", "#2a4f9a", 70), wx(2050, .9), gy + 3.4, -3.1);   // (a mirror that agrees with him)
     const oc = new THREE.Group(); oc.position.set(bx + 1.5, gy + 1.75, -1.9); g.add(oc); const om = toon("#a98af0"); oc.add(at(mk(ball(.36, 14, 10), null, { mat: om, ol: .02 }), 0, .3, 0)); for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; oc.add(at(mk(new THREE.CapsuleGeometry(.06, .3, 4, 6), null, { mat: om, ol: .01 }), Math.cos(a) * .22, 0, Math.sin(a) * .22)); } [-1, 1].forEach(sd => oc.add(at(mk(ball(.05, 8, 6), null, { mat: toon("#17151c"), ol: 0 }), .3, .38, sd * .1)));   // (a plush octopus)
     for (let i = 0; i < 22; i++) { const x = X(0) + i * 3, f = mk(new THREE.ConeGeometry(.35, .7, 3).rotateZ(Math.PI), null, { mat: toon(["#d0473a", "#f4f2ea", "#2a4f9a", "#ffd21f"][i % 4]), ol: .01 }); put(f, x, top - .9 - Math.sin(i * .8) * .15, -2.6); }   // (bunting)
     const ch = new THREE.Group(); ch.position.set(X(2300), gy, -1.4); g.add(ch); ch.add(at(mk(new THREE.BoxGeometry(1.7, 1, 1.1), null, { mat: wd, ol: .03 }), 0, .5, 0)); ch.add(at(mk(new THREE.BoxGeometry(1.75, .12, 1.15), null, { mat: brass, ol: .01 }), 0, .7, 0));
     const lid = mk(new THREE.BoxGeometry(1.7, .35, 1.1), null, { mat: wd, ol: .03 }); lid.position.set(0, 1.25, -.55); lid.rotation.x = -1.1; ch.add(lid); ch.add(at(mk(new THREE.BoxGeometry(1.5, .2, .9), null, { mat: brass, ol: 0 }), 0, 1.02, 0));   // (his treasure chest, open: the berry gear's in front of it)
-    put(plate("WORLD'S #1\nCAPTAIN\n(signed: me)", 2.4, 1.8, "#f4e7c4", "#c0392b", 60), X(300), gy + 4.3, -3.15);
+    put(plate("WORLD'S #1\nCAPTAIN\n(signed: me)", 2.4, 1.8, "#f4e7c4", "#c0392b", 60), wx(300, 1.2), gy + 4.3, -3.15);
   }
 }
 function buildSet(s) {
@@ -8699,9 +8725,10 @@ function clayWorldDress(s) {                         // (screenBuild: the woods'
   const sky = new THREE.Mesh(new THREE.PlaneGeometry(250, 125), new THREE.MeshBasicMaterial({ map: claySkyTex(hr), fog: false })); sky.position.set(X(WORLD) / 2, 30, -80); scene.add(sky);
   level.sky = sky; level.skyFor = claySkyTex; level.objs.push(sky);
   const el = st.elev ?? 1, dr = st.drop || 0, bgY = (el >= 2 ? -14 : (1 - el) * ROW_RISE * S) - dr * S, FB = STITCH.has(world) ? -(SEAM_T - 6 + dr) * S : -12;
+  const RB = SEAM_FIX ? (st.set || []).filter(P => P.k === "redBridge") : [], underB = x => RB.some(P => x > X(P.x0) && x < X(P.x1));   // (under the red bridge the ground's drawn .6 lower: at its deck's own height the grass covered the planks, all but a few red corners)
   const [near, far, fill] = BerryClayRoom.dress(THREE, { toon, mergeVertices, mergeGeometries, layer: CLAY_CAST, lod: CLAY_LITE ? CLAYL.lod : 1, wx: (() => { const m = String(st.cell || "").match(/(-?\d+)$/); return m ? +m[1] * X(WORLD) : 0; })(),   // (wx: where the room lies in the world, its column: rooms side by side meet in one piece)
     W: X(WORLD), seed: s, deep: DEEP_BACK, bgY, FB, fy: -dr * S, tops: !!(st.bgRow && st.drop && st.open && (st.gaps || []).length), row: String(st.cell || st.bgRow || "")[0],   // (tops: up in the trees over the drop, BB2, as farForest has it)
-    top: x => { const g = groundAt(clamp(x / S, 0, WORLD)); return g == null ? null : Y(g); }, gaps: GAPS.map(([a, b]) => [X(a), X(b)]), steps: stepXs().map(X),
+    top: x => { const g = groundAt(clamp(x / S, 0, WORLD)); return g == null ? null : underB(x) ? Math.min(Y(g), Y(GROUND)) - .6 : Y(g); }, gaps: GAPS.map(([a, b]) => [X(a), X(b)]), steps: stepXs().map(X).concat(RB.flatMap(P => [X(P.x0), X(P.x1)]).filter(x => x > 0 && x < X(WORLD))).sort((a, b) => a - b),
     plats: PLATFORMS.filter(p => !(p.kind === "bridge" || p.kind === "camTop" || p.kind === "hole" || p.crumble !== undefined || BG_KINDS.has(p.kind))).map(p => ({ xa: X(p.x), xb: X(p.x + p.w), top: Y(p.y), kind: p.kind })),
     ceils: CEILS.filter(c => !c[3]).map(([a, b, y]) => ({ xa: X(a), xb: X(b), y: Y(y) })), ends: (st.set || []).filter(clayEnd).map(P => ({ side: P.side, door: !!P.door, hole: P.hole ? { y: Y(P.hole.y), top: Y(P.hole.y - P.hole.h) } : null })), kit: levelKit(), kits: levelKits(), plants: levelKits() && levelKits().plants,
     trees: !(st.set || []).some(P => ["ceiba", "giant", "leaner", "bgTree", "willow", "treetops"].includes(P.k)) });
@@ -8735,7 +8762,31 @@ function clayWorldConvert(s) {                       // (the beach, the waves, a
   level.objs.forEach(o => o && o.traverse(m => { if (m.material && m.material.uniforms && m.material.uniforms.uClay) m.material.uniforms.uClay.value = 1; }));   // (the sea and its great waves in clay)
   clayLevel(s); level.clayWorld = true; level.clayMs = performance.now() - t0;
 }
+// Thin things laid on something bigger (a window on a wall, a picture, a TV's screen, a rug, a coat of paint) kept clear of it once both are clay: each is
+// pressed into lumps of its own, and a wall's came up through what hung a hair in front of it, in ragged patches (the house, 2026-12-24: Starky, "make sure that
+// there aren't any places where things are glitching or flickering through"). Each is moved out to CLAY_CLEAR in front of what it lies on, nearest the wall first,
+// so a pane on a frame on a wall keeps its order. ?oldseams: without it, and with the shading as it was (mkAoFix in shading.js)
+const CLAY_CLEAR = .12; if (SHADE && SHADE.U.mkAoFix) SHADE.U.mkAoFix.value = SEAM_FIX ? 1 : 0;
+function clayLay(objs) {
+  const L0 = [], w = new THREE.Vector3(), i4 = new THREE.Matrix4(), seen = new Set(), to = new Map(); let n = 0;
+  objs.forEach(g => { if (!g || g === level.sky || g === level.motes || g.userData.clayDone) return; g.updateMatrixWorld(true); g.traverse(m => { if (!m.isMesh || m.isInstancedMesh || m.isSkinnedMesh || m.userData.noClay || m.userData.noLay || m.userData.clayDone || seen.has(m) || !m.visible || !m.geometry || !m.geometry.attributes.position || (m.material && m.material.side === THREE.BackSide)) return;
+    seen.add(m); if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); const b = new THREE.Box3().copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld); if (!b.isEmpty()) L0.push({ m, a: b.min.toArray(), b: b.max.toArray(), d: [0, 0, 0] }); }); });
+  for (const k of [2, 1]) { const u = k === 2 ? 1 : 2, F = L0.filter(o => o.b[k] > (k === 2 ? -11 : -1e9)).sort((o, r) => o.b[k] - r.b[k]), big = [];   // (k: facing the camera, then lying flat; big: what's been placed so far that something may lie on)
+    for (const o of F) { const w0 = o.b[0] - o.a[0], w1 = o.b[u] - o.a[u], t = o.b[k] - o.a[k], A = w0 * w1;
+      if (t < .3 && t < Math.min(w0, w1) * .8 && A > .02 && A < 400) for (const r of big) {
+        const f = r.f0 + r.o.d[k]; if (o.b[k] - f > CLAY_CLEAR || o.b[k] - r.f0 < 1e-4) continue;
+        const ow = Math.min(o.b[0], r.o.b[0]) - Math.max(o.a[0], r.o.a[0]), oh = Math.min(o.b[u], r.o.b[u]) - Math.max(o.a[u], r.o.a[u]); if (ow <= 0 || oh <= 0) continue;
+        if (!(r.A > A && ow * oh > A * .8) && !(r.o.d[k] > 0 && ow * oh > Math.min(A, r.A) * .02)) continue;   // (lying on it; or in front of part of something that's been moved out itself)
+        o.d[k] = Math.max(o.d[k], f + CLAY_CLEAR - o.b[k]); }
+      if (t < 3 && w0 > .2 && w1 > .2) big.push({ o, A, f0: o.b[k] }); } }
+  const moved = new Map(L0.filter(o => o.d[1] || o.d[2]).map(o => [o.m, o.d]));
+  moved.forEach((d, m) => { for (let p = m.parent; p; p = p.parent) { const e = moved.get(p); if (e) { d[1] = Math.max(d[1], e[1]); d[2] = Math.max(d[2], e[2]); } }   // (hung on another that's moved: at least as far)
+    if (m.parent) to.set(m, m.getWorldPosition(new THREE.Vector3()).add(w.set(0, d[1], d[2]))); });
+  objs.forEach(g => g && g.traverse(m => { const p = to.get(m); if (!p) return; to.delete(m); n++; m.parent.updateWorldMatrix(true, false); m.position.copy(p).applyMatrix4(i4.copy(m.parent.matrixWorld).invert()); m.updateMatrix(); m.updateMatrixWorld(true); }));   // (parents first)
+  return n;
+}
 function clayLevel(s) {
+  if (SEAM_FIX) try { level.clayLaid = clayLay(level.objs); } catch (e) { console.warn("clay lay: " + e.message); }
   const t0 = performance.now(), ox = clayOx(s), fg = new Set(level.fg || []), win = [0, X(WORLD)], skipG = g => !g || g === level.sky || g === level.motes || /^clay/.test(g.name || "") || (g.userData && g.userData.clayDone);
   const eOf = BerryClayRoom.budget ? BerryClayRoom.budget(THREE, level.objs.filter(g => !skipG(g)), CLAY_TRIS * (CLAY_LITE ? CLAYL.lod : 1), win) : null;
   const cast = typeof STAGES[s].home === "string" || STAGES[s].hut ? (m, cen, size, thick) => cen.z > -11 && size > .8 && size < 8 && thick > .3 : undefined;   // (indoors: the furniture casts, not the walls, floor and roof: from the sun they'd lay dark smears over the floor)   // (the room's clay about CLAY_TRIS triangles, shared out by size and nearness)
@@ -12391,14 +12442,15 @@ function nbOf(s) {                                   // the rooms linked straigh
   return { up: ok(up) && rowStep(s, up) === -1 ? up : -1, dn: ok(dn) && rowStep(s, dn) === 1 ? dn : -1 };
 }
 const NB_TOP = () => Y(GROUND - ROW_H + SEAM_T), NB_BOT = () => Y(GROUND + SEAM_T), nbPlane = (y, c) => new THREE.Plane(new THREE.Vector3(0, y, 0), c);   // (a room's seams, in its own terms: with the one over it, with the one under it)
-function nbClip(N) { const o = []; if (N.up) o.push(nbPlane(-1, NB_TOP())); if (N.dn) o.push(nbPlane(1, -NB_BOT())); return o; }   // (the room itself: under the seam over it, over the one under it; only where that neighbour's drawn)
+const NB_LAP = SEAM_FIX ? .02 : 0;                     // (two rooms' cuts lap a hair: cut at the very same line, a dotted slit showed between them)
+function nbClip(N) { const o = []; if (N.up) o.push(nbPlane(-1, NB_TOP() + NB_LAP)); if (N.dn) o.push(nbPlane(1, -NB_BOT() + NB_LAP)); return o; }   // (the room itself: under the seam over it, over the one under it; only where that neighbour's drawn)
 function nbClass(L) { const B = new THREE.Box3(); L.objs.forEach(o => { if (o.userData.nbFar !== undefined) return; o.updateMatrixWorld(true); B.setFromObject(o); o.userData.nbFar = !B.isEmpty() && B.max.z < NB_FAR; }); }   // (each of a room's things: all far back, or not)
 function nbGhost(t) {                                // a neighbour's ghost: the room a pan left, the look-up's, or built now; its sky and far backdrop away; cut to its side of the seam
   let g = null;
   if (nbKeep && nbKeep.s === t) { g = nbKeep; nbKeep = null; } else if (peekCache && peekCache.s === t && peekCache.from === stage) { g = peekCache; peekCache = null; } else g = buildGhost(t);
   if (!g) return null; const o0 = cellOff(stage), o1 = cellOff(t); g.G.position.set(o1.x - o0.x, o1.y - o0.y, 0); g.G.visible = false; g.from = stage;
   nbClass(g.level); g.farHid = g.farHid || []; g.level.objs.forEach(o => { if (o.userData.nbFar && o.visible) { o.visible = false; g.farHid.push(o); } }); if (g.level.sky) g.level.sky.visible = false;
-  g.cut = rowStep(stage, t) < 0 ? [nbPlane(1, -NB_TOP())] : [nbPlane(-1, NB_BOT())];
+  g.cut = rowStep(stage, t) < 0 ? [nbPlane(1, -NB_TOP() + NB_LAP)] : [nbPlane(-1, NB_BOT() + NB_LAP)];
   const up = rowStep(stage, t) < 0, sy = up ? NB_TOP() : NB_BOT(), B = new THREE.Box3(); g.G.updateMatrixWorld(true);   // (what of it's all on the far side of the seam: never seen, not drawn)
   g.G.matrixWorldAutoUpdate = false;   // (placed once, not every frame: nbAnim places what of it moves)
   g.tickOk = !!g.level.tick && !/\b(player|PLATFORMS|SFX|camera|level|stage)\b/.test(String(g.level.tick));   // (its own moving bits ticked as well, if all they move is themselves: kelp, fish, lamps; not a chandelier that drops on you, nor one that thuds)
@@ -19471,7 +19523,7 @@ function bossFeel(e, dt) {                           // the heroines' weight for
   if (ax < 40 && e.onGround && (e.mRun || 0) > 230) { e.haltT = 0; e.haltK = clamp((e.mRun - 150) / 380, .35, 1); e.mRun = 0; }
   e.haltT = (e.haltT ?? 9) + dt;
 }
-function bossPlan(e, D) { const last = e.lastMoves || [];
+function bossPlan(e, D) { if (D.kit) return BOSSM.plan(e); const last = e.lastMoves || [];
   if (D.more && D.more.length) { const L = [D.atk, D.atk2, ...D.more].filter(m => m && (!ATTACKS[m] || !ATTACKS[m].ok || ATTACKS[m].ok(e))), ok = last.length >= 2 && last[0] === last[1] ? L.filter(m => m !== last[0]) : L; return ok[Math.floor(Math.random() * ok.length)]; }   // (more: a boss's further moves, in the turn)
   return !D.atk2 ? D.atk : last.length >= 2 && last[0] === last[1] ? (last[0] === D.atk ? D.atk2 : D.atk) : Math.random() < .5 ? D.atk2 : D.atk; }   // never the same move three times running
 function bossJumpTo(e, tx, ty, wind = .14) {         // a jump worked out to come down at (tx, ty): up past it a little, then down onto it
@@ -19479,7 +19531,7 @@ function bossJumpTo(e, tx, ty, wind = .14) {         // a jump worked out to com
   e.jumpVy = vy; e.jumpVx = clamp((tx - e.x) / T, -520, 520); e.windup = wind; e.sq = -.25; e.sqv = 0; e.steer = false;
 }
 function bossThink(e, p, D) {
-  const dx = p.x - e.x, adx = Math.abs(dx), dy = p.y - e.y, A2 = ATTACKS[e.plan || (e.plan = bossPlan(e, D))], keep = D.chase ? 90 : clamp(A2.range * .5, 170, 420);
+  const dx = p.x - e.x, adx = Math.abs(dx), dy = p.y - e.y, A2 = ATTACKS[e.plan || (e.plan = bossPlan(e, D))], keep = D.kit ? BOSSM.keep(e) : D.chase ? 90 : clamp(A2.range * .5, 170, 420);
   const lo = arena ? arena.l : 0, hi = arena ? arena.r : WORLD, cornered = (e.x < lo + 200 && dx > 0) || (e.x > hi - 200 && dx < 0);   // (the arena's sides are walls too)
   if (p.dead) return (e.intent = { kind: "hold", tx: e.x });
   if (p.onGround && p.plat && p.plat !== e.plat && (dy < -60 || adx > 160)) {            // you're up on a ledge (or another one): up there after you
@@ -19499,19 +19551,21 @@ function bossThink(e, p, D) {
 }
 function bossMove(e, p, D, dt) {
   if (p.calmT > 0 || cheerHold) { e.vx = approach(e.vx, 0, BRAIN.brake * dt); e.atkCd = Math.max(e.atkCd, .6); return; }   // (you're calming a sad berry: it holds off)
+  if (D.kit && BOSSM.step(e, p, dt)) return;          // (out of breath, or losing its temper: bossmoves.js)
   const dx = p.x - e.x, adx = Math.abs(dx); e.steer = false;
   e.backoff = Math.max(0, (e.backoff || 0) - dt); e.dodgeCd = Math.max(0, (e.dodgeCd || 0) - dt); e.feintCd = Math.max(0, (e.feintCd || 0) - dt);
   if (e.dashT > 0) { e.dashT -= dt; e.vx = approach(e.vx, 0, 1100 * dt); e.atkCd -= dt;   // mid-dash: carried by its own momentum (never off into a drop)
     if (!e.plat && groundAt(e.x + Math.sign(e.vx) * (D.hw + 20)) === null && groundAt(e.x) !== null) e.vx = 0;
     e.braking = Math.abs(e.vx) > 150 && e.dashT < .08; return; }
   if ((e.brainT = (e.brainT || 0) - dt) <= 0) { e.brainT = rand(...BRAIN.think); bossThink(e, p, D); }
-  const I = e.intent || { kind: "hold", tx: e.x }, base = D.speed * (D.chase ? 1 : BRAIN.walk);
+  const I = e.intent || { kind: "hold", tx: e.x }, base = D.speed * (D.chase ? 1 : BRAIN.walk) * (D.kit ? BOSSM.speed(e) : 1);
   if (!p.dead) e.dir = Math.sign(dx) || e.dir;                                              // a fighter keeps its eyes on you
   if (!D.chase && p.tackle && !p.tackle.seen && e.onGround && !e.plat && adx < 300 && Math.sign(p.face || 1) === -Math.sign(dx) && e.dodgeCd <= 0) {   // your tackle coming at it: up and over it, now and then
     p.tackle.seen = true; if (Math.random() < BRAIN.dodge * (.7 + (D.jumpy || .3))) { e.dodgeCd = BRAIN.dodgeCd; e.jumpVy = -920; e.jumpVx = Math.sign(dx) * 300; e.windup = .04; e.sq = -.2; e.sqv = 0; return; } }
   // your swing coming, close in: sometimes it hops back out of it (or over you, backed into a wall)
   if (!D.chase && p.atkT >= 0 && p.atkT < .08 && adx < 230 && e.dodgeCd <= 0 && Math.random() < BRAIN.dodge * (.6 + (D.jumpy || .3))) {
-    e.dodgeCd = BRAIN.dodgeCd; const wall = (e.x < (arena ? arena.l : 0) + 200 && dx > 0) || (e.x > (arena ? arena.r : WORLD) - 200 && dx < 0);
+    e.dodgeCd = BRAIN.dodgeCd; if (D.kit) { e.atkCd = Math.min(e.atkCd, .2); e.want = "lunge"; }   // (out of it, and straight back in)
+    const wall = (e.x < (arena ? arena.l : 0) + 200 && dx > 0) || (e.x > (arena ? arena.r : WORLD) - 200 && dx < 0);
     if (!e.plat && !solidAt(e.x - Math.sign(dx) * 260) && bossRoll(e, p)) return;   // the water (or a drop) at its back: a roll round past you instead, never back into it (TEAL, 2026-11-02)
     if (!wall && !e.plat && solidAt(e.x - Math.sign(dx) * 260) && Math.random() < .5) { bossDash(e, -Math.sign(dx) || -e.dir, 1.15, .24); return; }   // a backstep along the ground, out of reach (only with firm ground the length of it behind)
     if (!wall && !e.plat && !solidAt(e.x - Math.sign(dx) * 260)) return;   // (no roll to be had, and nowhere behind to land: it stands its ground)
@@ -19546,6 +19600,7 @@ function bossMove(e, p, D, dt) {
   e.atkCd -= dt;
   if (D.leaf && (e.leafCd = (e.leafCd ?? 2.5) - dt) <= 0 && adx < 240 && Math.random() < dt * 1.3 && glosLeafGo(e, p)) return;   // (Glos: off as leaves, away from you)
   if (D.under && (e.underCd = (e.underCd ?? 4) - dt) <= 0 && Math.random() < dt * .9 && glosUnderGo(e, p)) return;            // (and up under a ledge, after you from there)
+  if (D.kit) { if (e.atkCd <= 0 && !p.dead) BOSSM.strike(e, p); return; }   // (what it does now, for where you are and what you're doing: bossmoves.js)
   if (e.atkCd <= 0 && !p.dead) { const near = !!D.near && adx < ATTACKS[D.near].range && Math.abs(p.y - e.y) < 90, pick = near ? D.near : e.plan || (e.plan = bossPlan(e, D)), A2 = ATTACKS[pick];   // (near: a close-in move of its own, when you're right there)
     if (adx < A2.range * .95 && Math.abs(p.y - e.y) < 170) { const last = e.lastMoves || []; e.move = pick; e.lastMoves = [pick, ...last].slice(0, 2); if (!near) e.plan = null; e.atk = "charge"; e.atkTm = (help.slow ? HELP_SLOW.wind : 1) * A2.charge * (telOn() ? FEEL.telegraph.length * (1 + FEEL.telegraph.bigK * .5) : 1); e.chargeTot = e.atkTm; SFX.charge(); } }   // (a boss's charge: COMBAT FEEL's telegraph length too)
 }
@@ -19591,7 +19646,7 @@ function updateEnemy(dt) {
   const e = enemy, p = arena ? arenaFoeTgt() : duo ? player : foeTgt(e), D = e.def, A = ATTACKS[e.move || D.atk];   // (in the showdown: you, or one of the beps)
   if (e.gone) { e.deathT += dt; return; }
   if (!e.dead && !e.swimB && e.y > SINK + 30 && !(world === 1 && !STAGES[stage].below && overGap(e.x))) { const x = clamp(p.x + (p.x < WORLD / 2 ? 260 : -260), 160, WORLD - 160), gx = groundAt(x) !== null ? x : p.x; Object.assign(e, { x: gx, y: -60, vy: 200, vx: 0, onGround: false, plat: null }); }   // in the water: it drops back in near you
-  if (e.atk !== "act") e.tuck = false;               // (the turtle comes back out of its shell)
+  if (D.kit && e.atk !== "act") e.hide = false; if (e.atk !== "act") e.tuck = false;               // (the turtle comes back out of its shell)
   e.inv = Math.max(0, e.inv - dt); e.flash = Math.max(0, e.flash - dt); e.hurtT = Math.max(0, e.hurtT - dt);
   if (e.iceT > 0 && !e.dead && !e.leaf && !e.under) { iceStep(e, dt, D.hw + 2); return; }   // (a boss frozen too, not as long: the black mage's ice)
   if (e.tutIn && !e.dead) { tutJuneStep(e, dt); spring(e, dt); return; }   // (the beach tutorial's Evil June, on her way in)
@@ -19621,9 +19676,9 @@ function updateEnemy(dt) {
   } else if (e.stag || e.down) lossstHold(e, dt);   // (Lossst: off balance, or flat on his back)
   else if (e.recoil > 0) { e.recoil -= dt; e.vx = approach(e.vx, 0, 1500 * dt); }   // bounced off a block: holds off for a moment
   else if (e.atk) {                              // wind up, then the signature attack
-    e.vx = approach(e.vx, 0, 1400 * dt); e.atkTm -= dt;
+    const ar = D.kit && help.slow && e.atk === "act" ? 1 / HELP_SLOW.wind : 1; e.vx = approach(e.vx, 0, 1400 * dt); e.atkTm -= dt * ar; if (D.kit) BOSSM.during(e, p, dt);   // (ar: HELPING HAND's slower baddies slow a string of blows too)
     if (e.atk === "charge" && e.atkTm <= 0) { e.atk = "act"; e.atkTm = A.act; e.actT = 0; e.emitN = 0; e.emitT = 0; shake = Math.max(shake, 3); if (A.sfx) SFX[A.sfx](); foeVoice(e, "attack"); }   // (a boss with a voice: a shout into it)
-    else if (e.atk === "act") { e.actT += dt; hzOwner = e; A.tick(e, dt); hzOwner = null; if (e.atkTm <= 0) { e.atk = null; e.atkCd = rand(...A.cd) * BRAIN.cd * (D.cdK || 1); e.backoff = rand(.35, .8); e.brainT = 0;   // (after a strike it gives a little ground...
+    else if (e.atk === "act") { e.actT += dt * ar; hzOwner = e; A.tick(e, dt); hzOwner = null; if (D.kit) { if (e.atkTm <= 0) { e.atk = null; BOSSM.done(e, p); } } else if (e.atkTm <= 0) { e.atk = null; e.atkCd = rand(...A.cd) * BRAIN.cd * (D.cdK || 1); e.backoff = rand(.35, .8); e.brainT = 0;   // (after a strike it gives a little ground...
       if (!D.chase && e.onGround && !e.plat && Math.random() < .35) { const d = -Math.sign(p.x - e.x) || -e.dir; if (groundAt(e.x + d * 140) !== null) bossDash(e, d, .9, .2); } } }   // ...sometimes in a backstep)
   } else if (e.windup > 0) {
     e.windup -= dt; e.vx = approach(e.vx, 0, 1400 * dt);
@@ -19912,7 +19967,7 @@ function buildDuck() {                       // from the user's sheet: a big rou
     r.jaw.rotation.z = -.55 * quack;
     if (e.move === "bellyflop" && e.atk === "act" && !e.onGround) { r.tilt.rotation.z = -1.2; r.arms.forEach(A => { A.rotation.z = -2.6; }); }   // flat out in the air
   };
-  return r;
+  return bossModel("duck", r);
 }
 function buildTurtle() {                     // built to the user's sheet (refs/turtle_sheet.jpg, 2026-10-16): measured off it, 1 sheet px = .00275 units, feet at y 1665
   const r = foeBase(1.4, 1.0), { M, P, body } = r, u = .00275, SY = y => (1665 - y) * u, SZ = x => (x - 545) * u;
@@ -20015,7 +20070,7 @@ function buildTurtle() {                     // built to the user's sheet (refs/
         r.arms.forEach((A, i) => { A.rotation.z += lift * .5 - slam * .3; A.rotation.x += (i ? -1 : 1) * lift * .3; }); }
     }
   };
-  return r;
+  return bossModel("turtle", r);
 }
 // Evil June: June's own rig (KIT human), recoloured from the art: cyan jumpsuit with white leg bands, navy beanie with a red band, navy cape-scarf
 function syncKitFoe(e, r, dt) {                // a boss built on a character rig: its state is mirrored into a character state each frame and posed like the player
@@ -20079,8 +20134,8 @@ function shellspinTick(e, dt) {                // the turtle: tucks in and spins
 }
 const ripT = new THREE.Mesh(new THREE.RingGeometry(.6, 1, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#e8fbff", transparent: true, opacity: .8, depthWrite: false, side: THREE.DoubleSide }));
 const geyserG = new THREE.CylinderGeometry(.5, .7, 1, 18, 1, true), geyserM = new THREE.MeshToonMaterial({ color: "#7ee6ec", transparent: true, opacity: .85, side: THREE.DoubleSide });
-function spawnGeyser(e) {                      // the turtle: a stamp, a ripple where you stand… then a geyser bursts up under it
-  const x = clamp(player.x, 60, WORLD - 60), gy = groundBelow({ x, y: player.y - 4 }); SFX.thud();
+function spawnGeyser(e, x0 = player.x) {                      // the turtle: a stamp, a ripple where you stand… then a geyser bursts up under it
+  const x = clamp(x0, 60, WORLD - 60), gy = groundBelow({ x, y: player.y - 4 }); SFX.thud();
   addHz({ m: ripT.clone(), x, y: gy, life: .55, harmless: true, z: .2, tick: (h, dt) => { if (Math.random() < dt * 30) splashBits2(h.x + rand(-26, 26), h.y - 4); },
     sync: h => { h.m.scale.setScalar(.4 + .8 * h.t / .55); h.m.position.y = Y(h.y) + .03; },
     onEnd: h => { SFX.splash(); splash(h.x, 1.1); shake = Math.max(shake, 4);
@@ -20191,7 +20246,7 @@ function buildVanVan() {                     // from the user's sheet: a tall la
     r.bubbles.forEach((b, i) => { const u = (t * .35 + i / 3) % 1; b.position.set(.2 - i * .12, .1 + u * .55, (i - 1) * .18); b.visible = u < .92; });
     if (e.move === "coilclap" && act) r.arms.forEach((A, i) => { A.rotation.z = 2.9; A.rotation.x = (i ? -1 : 1) * (.55 - Math.min(.5, e.actT * 4)); });   // up overhead, clap
   };
-  return r;
+  return bossModel("vanvan", r);
 }
 // Van Van's attacks: sparks from the bulb on his chest, and a clap that sends shocks along the floor both ways
 const SPARK_M = new THREE.MeshBasicMaterial({ color: "#fffbd0" }), SPARK_HALO = new THREE.MeshBasicMaterial({ color: "#8ff8ff", transparent: true, opacity: .55, blending: THREE.AdditiveBlending, depthWrite: false });
@@ -20838,7 +20893,7 @@ function buildGlos() {
       else if (nL) { const u = clamp((a - .3) / .08, 0, 1) * (1 - clamp((a - .52) / .14, 0, 1)); nL.rotation.z = lerp(nL.rotation.z, 1.45, u); } }   // ...and the kick
     if (e.move === "underswipe" && e.under) { const u = e.under.t; nA.rotation.z = u < .24 ? lerp(.3, -.6, u / .24) : lerp(-.6, 2.4, clamp((u - .24) / .1, 0, 1)); }   // (hung upside down: a swipe down at you)
   };
-  return r;
+  return bossModel("glos", r);
 }
 // LOSSST (the user, 2026-10-28): "a mini boss that defend's glos' room in c10 ... the boss looks like glos, but a muscular male version of her. he's also bigger, about one
 // rose size bigger. he has moves just like glos but with a more aggressive spin to them, but he doesnt crawl on the platform. instead, he can jump straight up to the
@@ -21131,7 +21186,8 @@ function glosCrawl(e, r, U) {
 }
 function glosPost(e, r) {                            // after syncFoe: hung upside down under her ledge; or gone to leaves, the stream of them
   const S = leafMeshes(), U = e.under, L = e.leaf;
-  if (U && U.phase !== "up") glosCrawl(e, r, U);
+  if (r.bl);                                         // (the model crawls by itself: bosslab.js)
+  else if (U && U.phase !== "up") glosCrawl(e, r, U);
   else if (r.__crawl) { r.__crawl = false; r.tilt.position.copy(r.__tilt0); r.head.rotation.z = 0; }   // (her body's pivot back where it was built, 2 units up: set to 0 it left her sunk 80 px into the floor for the rest of the fight. The user, 2026-10-29: "when fighitng glos, she keeps going under the ground")   // (back on her feet)   // (her feet to its underside, the rest of her hanging; crouched small under a low one)
   if (!L) { if (S.G.visible) S.G.visible = false; if (r.__leafHid) { r.__leafHid = false; if (!e.gone) { r.root.visible = true; if (r.shadow) r.shadow.visible = true; } } return; }   // (herself again, however the leaves ended)
   const end = leafEnd(), vis = !(L.t > .08 && L.t < end + .16); r.root.visible = vis; if (r.shadow) r.shadow.visible = vis; r.__leafHid = !vis;
@@ -22110,14 +22166,14 @@ function buildSirocco() {
     if (e.move === "magma" && act) r.cannon.position.x = -.25 - .25 * Math.max(0, Math.sin(e.actT * 22)); else r.cannon.position.x = -.25;
     if (e.move === "fanfire" && (ch || act)) r.arms.forEach((A, i) => { A.rotation.x = (i ? -1 : 1) * .5; A.rotation.z = ch ? -.5 : .2; });
   };
-  return r;
+  return bossModel("sirocco", r);
 }
 // Sirocco's attacks: the fan roars and blows a stream of fire out through the grille; the cannon lobs molten balls that burst into a pool of flame
 const blazeT = (() => { const g = new THREE.Group();                // fire that glows (it's lit from inside, day or night)
   g.add(mk(new THREE.IcosahedronGeometry(1, 0), null, { mat: new THREE.MeshBasicMaterial({ color: "#ff6a12" }), ol: .12 })); const y = new THREE.Mesh(new THREE.IcosahedronGeometry(.62, 0), new THREE.MeshBasicMaterial({ color: "#ffd84a" })); at(y, -.2, .25, .4); g.add(y); return g; })();
 function spawnBlaze(e) {
   const m = blazeT.clone(); m.rotation.set(rand(0, TAU), rand(0, TAU), 0);
-  addHz({ m, x: e.x + e.dir * 70, y: e.y - 108 + rand(-14, 14), vx: e.dir * rand(420, 520), vy: rand(-40, 60), life: rand(.7, .85), drag: .5, rf: h => 14 + 28 * h.t / h.life,
+  return addHz({ m, x: e.x + e.dir * 70, y: e.y - 108 + rand(-14, 14), vx: e.dir * rand(420, 520), vy: rand(-40, 60), life: rand(.7, .85), drag: .5, rf: h => 14 + 28 * h.t / h.life,
     sync: h => { const u = h.t / h.life, s = (.24 + .5 * u) * (1 - Math.pow(u, 6)) * (1 + .15 * Math.sin(time * 40 + h.seed)); h.m.scale.setScalar(Math.max(s, .001)); h.m.rotation.x += .1; h.m.rotation.z += .07; } });
 }
 function spawnMagma(e, i) {
@@ -23163,7 +23219,7 @@ function buildVinella() {
     else if (e.atk === "charge" && e.move === "batdash") r.arms.forEach((A, i) => { A.rotation.z = 1.4; A.rotation.x = (i ? 1 : -1) * .7; });   // wrapping the collar round himself
     else if (e.atk === "act" && e.move === "batdash" && e.actT > .5) r.arms.forEach((A, i) => { A.rotation.z = i ? 2.2 - (e.actT - .5) * 6 : .3; });   // the claw swipe
   };
-  return r;
+  return bossModel("vinella", r);
 }
 // his attacks: candy bats (wrapped sweets with bat wings) fluttering at you, and the bat dash
 const BATWING_G = (() => { const sh = new THREE.Shape(); sh.moveTo(0, 0); sh.lineTo(.25, .3); sh.lineTo(.36, .1); sh.lineTo(.52, .22); sh.lineTo(.56, -.06); sh.lineTo(.34, -.02); sh.lineTo(.2, -.14); sh.closePath(); return new THREE.ShapeGeometry(sh); })();
@@ -24173,7 +24229,7 @@ function buildHut(k = 0, s) {                        // the kids' house on the b
   const surf = (c, W, H) => { c.clearRect(0, 0, W, H); c.fillStyle = "rgba(255,255,255,.85)"; for (let i = 0; i < 26; i++) c.fillRect(((i * 97) % 64) / 64 * W, H * (.56 + (i % 6) * .042), 18 + (i * 13) % 26, 3); };   // whitecaps, drifting
   const panT = tex(1024, 256, pan), surfT = tex(512, 256, surf), wins = [];
   const winPlane = (T, rep, y, z) => { const t = T.clone(); t.wrapS = THREE.RepeatWrapping; t.repeat.set(rep, 1); t.needsUpdate = true; const m = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.9), new THREE.MeshBasicMaterial({ map: t, transparent: T === surfT, depthWrite: T !== surfT, fog: false })); return put(m, 0, y, z); };
-  [9.2, 22.6, X(1985)].forEach(wx => { put(box(3, 2.3, .2, trim), wx, 4.6, -3.45); { const a = winPlane(panT, .28, 4.6, -3.33), b = winPlane(surfT, .5, 4.6, -3.325); a.position.x = b.position.x = wx; wins.push({ wx, a, b }); } put(box(3.3, .14, .45, trim), wx, 3.4, -3.3); [-1, 1].forEach(sd => put(box(.5, 2.6, .1, toon("#ff7aa8"), .01), wx + sd * 1.75, 4.65, -3.24)); });   // the windows, the sea in them, pink curtains   // (the beach through them moves as the room does, a background a way off, and its surf rolls: the user, 2026-11-04 "make the beach in the window move like actual background")
+  (SEAM_FIX ? [9.2, 21.7, X(1985) + 1.4] : [9.2, 22.6, X(1985)]).forEach(wx => { put(box(3, 2.3, .2, trim), wx, 4.6, -3.45); { const a = winPlane(panT, .28, 4.6, -3.33), b = winPlane(surfT, .5, 4.6, -3.325); a.position.x = b.position.x = wx; wins.push({ wx, a, b }); } put(box(3.3, .14, .45, trim), wx, 3.4, -3.3); [-1, 1].forEach(sd => put(box(.5, 2.6, .1, toon("#ff7aa8"), .01), wx + sd * 1.75, 4.65, -3.24)); });   // the windows, the sea in them, pink curtains   // (the beach through them moves as the room does, a background a way off, and its surf rolls: the user, 2026-11-04 "make the beach in the window move like actual background")
   const stripes = (a, b) => new THREE.MeshLambertMaterial({ map: tex(128, 64, c => { for (let i = 0; i < 8; i++) { c.fillStyle = i % 2 ? a : b; c.fillRect(i * 16, 0, 16, 64); } }) });
   const bx = X(1720);                                // (in their room since 2026-11-04) the bunk bed: posts, two bunks, mattresses, striped blankets, pillows, its ladder, a berry plush up top
   [-1.95, 1.95].forEach(px => [-3.25, -1.75].forEach(pz => put(box(.2, 4.1, .2, wood), bx + px, 2.05, pz)));
@@ -24310,7 +24366,7 @@ function buildBeach(k = 0, seed = k) {
       if (Math.abs(ga - gb) > .05 && inSm(m)) continue;   // (built whole above)
       if (Math.abs(ga - gb) > .05) { const slS = new THREE.Shape([new THREE.Vector2(X(a), ga - .5), new THREE.Vector2(X(b), gb - .5), new THREE.Vector2(X(b), gb), new THREE.Vector2(X(a), ga)]), sl = mk(new THREE.ExtrudeGeometry(slS, { depth: d + .06, bevelEnabled: false }), null, { mat: mSand, ol: 0 }); sl.position.z = zc - (d + .06) / 2; scene.add(sl);   // a slope (B3's dune up to B4's high ground, 2026-11-04): its sand along it, the rock under it cut to the line   // (d + .06: its face a hair in front of the flat sand's and the rock's, where they overlap at its foot. In the one plane they fought for it, the bottom of B3's hill flickering: the user, 2026-11-05)   // (its sand a wedge, top end to end on the flat sand either side and its ends straight up, not a tilted slab: its square-cut ends left a crack where B3's hill meets the top. The user, 2026-11-08: "there's a seam atop b3 where the hill connects with the top level and it's cracked. it should be seamless")
         const sh = new THREE.Shape([new THREE.Vector2(X(a), bot), new THREE.Vector2(X(b), bot), new THREE.Vector2(X(b), gb - .45), new THREE.Vector2(X(a), ga - .45)]), rk = mk(new THREE.ExtrudeGeometry(sh, { depth: d, bevelEnabled: false }), null, { mat: hi || ST.cliff ? mBl : mCl, ol: .04 }); rk.position.z = zc - d / 2; scene.add(rk); if (KB && (hi || ST.cliff)) KF.push({ a: X(a), b: X(b), top0: Math.max(ga, gb) - .5, top: x => ga + (gb - ga) * (x - X(a)) / (X(b) - X(a)) - .5, bot: hi ? Math.max(bot, lowY - 1.5) : bot, z: zc + d / 2 }); continue; }
-      if (!inSm(m)) scene.add(at(mk(new THREE.BoxGeometry(w, .5, d), null, { mat: mSand, ol: 0 }), cx, top - .25, zc));   // its sand
+      if (!inSm(m)) scene.add(SEAM_FIX && (hi || raised) ? at(mk(new THREE.BoxGeometry(w, .7, d + .16), null, { mat: mSand, ol: 0 }), cx, top - .35, zc) : at(mk(new THREE.BoxGeometry(w, .5, d), null, { mat: mSand, ol: 0 }), cx, top - .25, zc));   // its sand
       if (hi || raised) { if (!inSm(m)) scene.add(at(mk(new THREE.BoxGeometry(w, top - .5 - bot, d), null, { mat: raised && !hi && !ST.cliff ? mCl : mBl, ol: .04 }), cx, (top - .5 + bot) / 2, zc));   // the rock under it (ST.cliff: B5's bluff on down into the cove, C5's, 2026-11-04)
         if (KB) { if (!inSm(m)) KF.push({ a: X(a), b: X(b), top0: top - .5, top: () => top - .5, bot: hi ? Math.max(bot, lowY - 1.5) : bot, z: zc + d / 2, grey: raised && !hi && !ST.cliff }); }   // (the kit's layers on it instead, below)
         else for (let k = 1; k <= 3; k++) { const y = top - .5 - k * (top - .5 - bot) / 4; scene.add(at(mk(new THREE.BoxGeometry(w, .14, .06), null, { mat: mBlD, ol: 0 }), cx, y, zc + d / 2 + .03)); }   // (its layers)
@@ -24382,6 +24438,11 @@ function buildBeach(k = 0, seed = k) {
       else if (roll < .75) tropPalm(scene, M, x, gAt(Math.min(x, WX)), z, rng, { h: R(7, 10), lean: R(-.2, .2) }); else tropYagrumo(scene, M, x, gAt(Math.min(x, WX)), z, rng, { h: R(8, 11) }); }
     for (let i = 0; i < (ST.edge ? 30 : 8); i++) { const x = R(x0, WX + 10), z = -R(2, 8); if (rng() < .5) tropMalanga(scene, M, x, gAt(Math.min(x, WX)), z, rng, R(1, 1.4)); else tropHeliconia(scene, M, x, gAt(Math.min(x, WX)), z, rng, R(1, 1.3)); }
     if (ST.edge) { const gr = mk(new THREE.BoxGeometry(WX * .5 + 30, .06, 14), null, { mat: toon("#6c9c44"), ol: 0 }); at(gr, WX * .78 + 15, .03, -2); scene.add(gr); }   // the grass begins
+    if (ST.edge && SEAM_FIX) {                       // the land it all stands on, out past the sand to the hills: a green headland with the sea in at its left (its back trees and the hills hung over open water without it)
+      const xa = x0 - 9, xb = WX + 50, za = -7, zb2 = -66, nx = 56, nz = 36, g = new THREE.PlaneGeometry(xb - xa, za - zb2, nx, nz).rotateX(-Math.PI / 2), P = g.attributes.position, sm = (a, b, v) => { const u = clamp((v - a) / (b - a), 0, 1); return u * u * (3 - 2 * u); };
+      for (let i = 0; i < P.count; i++) { const x = P.getX(i) + (xa + xb) / 2, z = P.getZ(i) + (za + zb2) / 2, far = sm(-22, -50, z), shore = x0 - 3 + Math.sin(z * .23) * 1.6 + far * 9;   // (its shore winds, and draws back further off)
+        P.setXYZ(i, x, -2.6 + 2.63 * sm(shore - 4, shore + 1.5, x) + far * sm(shore, shore + 12, x) * (1.1 + Math.sin(x * .31 + z * .17) * .7), z); }
+      g.computeVertexNormals(); scene.add(mk(g, null, { mat: toon("#669944"), ol: 0 })); }
     tropMogote(scene, M, WX + 18, -2, -46, rng, 9, 18); tropMogote(scene, M, WX + 2, -2, -58, rng, 7, 14); }
   // platforms
   const KBP = levelKits() && window.BerryLevelKit;   // (the platform kit: the Beach's platforms from it; the rng drawn as their own would, so the rest of the beach stays where it was)
@@ -26341,6 +26402,32 @@ else levelEditsApply();                              // (the level editor's room
 // recoloured, filled out or drawn up, with something of its own on its head; its boss's two moves, quicker (the small ones) or heavier (the big ones). Beaten, a
 // crony's gone for the stay; its boss, for good (till the showdown)
 const MAIN_DOOR = { 0: "D8", 1: "A8", 2: "B8", 3: "C8", 4: "D8", 5: "A8", 6: "A1", 7: "A8", 8: "A8", 10: "C8", 11: "A8", 12: "C8" };
+// ── the bosses' new fights (bossmoves.js; ?oldbossfights: without): what it needs of the game, and the pieces only it uses: a bolt from above, a goggle beam, pink crescents, a gold disc
+const BOLT_M = new THREE.MeshBasicMaterial({ color: "#e8ffff" }), CRES_M = new THREE.MeshBasicMaterial({ color: "#ff4fd8" }), CRES_M2 = new THREE.MeshBasicMaterial({ color: "#ffd9f6" });
+const later = (t, fn) => { const o = hzOwner || enemy; addHz({ x: -9999, y: 0, life: Math.max(.01, t), harmless: true, onEnd: () => { if (!o || o.dead || o.gone || !player) return; const h0 = hzOwner; hzOwner = o; fn(); hzOwner = h0; } }); };
+function bossBolt(e, x, t) {                         // the floor hums where it'll come down, then the lightning (from above: it can't be blocked)
+  const gy = groundBelow({ x, y: player.y - 4 }), ow = e; SFX.crackle(); addHz({ m: ripT.clone(), x, y: gy, life: t, harmless: true, z: .2, tick: (h, dt) => { if (Math.random() < dt * 26) zapArcs(x + rand(-24, 24), gy - rand(4, 30), 26, 1, .1); }, sync: h => { h.m.scale.setScalar(1.5 - .8 * h.t / t); h.m.position.y = Y(h.y) + .04; },
+    onEnd: () => { if (ow.dead) return; SFX.zap(); SFX.thud(); shake = Math.max(shake, 6); dust(x, gy, 5); const g = new THREE.Group(); let px = 0; for (let i = 0; i < 9; i++) { const nx = i === 8 ? 0 : rand(-.35, .35), a = new THREE.Vector3(px, i * 1.1, 0), b = new THREE.Vector3(nx, i * 1.1 + 1.1, 0), L = a.distanceTo(b), m = new THREE.Mesh(new THREE.CylinderGeometry(.09, .09, L, 6), BOLT_M); m.position.copy(a).add(b).multiplyScalar(.5); m.rotation.z = Math.atan2(-(b.x - a.x), b.y - a.y); g.add(m); px = nx; }
+      const halo = new THREE.Mesh(new THREE.CylinderGeometry(.45, .55, 10, 12, 1, true).translate(0, 5, 0), SPARK_HALO); g.add(halo);
+      [0, 60, 120].forEach((u, i) => addHz({ ...(i ? {} : { m: g, sync: h => { h.m.position.y = Y(gy); h.m.scale.set(1 + .3 * Math.sin(h.t * 90), 1, 1); h.m.visible = accFlash ? h.t % .06 < .045 : true; } }), x, y: gy - 24 - u, r: 28, life: .22, nob: true, z: .2, owner: ow })); } });
+}
+function bossBeam(e, bone, T, xAt) {                 // a burning line from its eye to a spot on the floor that runs out and back: jump the spot
+  const g = new THREE.Group(), a = new THREE.Mesh(new THREE.CylinderGeometry(.07, .07, 1, 8), BOLT_M), b = new THREE.Mesh(new THREE.CylinderGeometry(.2, .2, 1, 10, 1, true), SPARK_HALO), d = new THREE.Mesh(new THREE.SphereGeometry(.4, 12, 8), SPARK_HALO); g.add(a, b, d);
+  addHz({ m: g, x: xAt(0), y: e.y - 16, r: 22, life: T, vx: e.dir * .01, z: 0, light: true, tick: (h, dt) => { if (e.dead || e.atk !== "act") { h.life = Math.min(h.life, h.t); return; } h.x = xAt(clamp(h.t / T, 0, 1)); const gy = groundAt(h.x) ?? e.y; h.y = gy - 16; if (Math.random() < dt * 40) sparks(h.x, gy - 6, 1); if (Math.random() < dt * 18) dust(h.x, gy, 1); },
+    sync: h => { const p = BOSSLAB.at(e, bone), v = new THREE.Vector3(X(p.x), Y(p.y), p.z || 0), q = new THREE.Vector3(X(h.x), Y(h.y + 14), 0), L = v.distanceTo(q); h.m.position.set(0, 0, 0); [a, b].forEach(m => { m.position.copy(v).add(q).multiplyScalar(.5); m.scale.set(1, L, 1); m.quaternion.setFromUnitVectors(HM_UP, q.clone().sub(v).normalize()); }); d.position.copy(q); d.scale.setScalar(1 + .3 * Math.sin(h.t * 60)); } });
+}
+function bossCrescent(e, high) {                     // Vinella: a crescent of pink flame, low (jump it) or high (duck it)
+  SFX.slash(); const m = new THREE.Group(); m.add(new THREE.Mesh(crescentG, CRES_M)); const f = new THREE.Mesh(crescentG, CRES_M2); f.scale.setScalar(.8); f.position.x = .06; m.add(f);
+  addHz({ m, x: e.x + e.dir * 80, y: e.y - (high ? 106 : 24), vx: e.dir * (high ? 430 : 480) * (help.slow ? 1 / HELP_SLOW.wind : 1), life: 1.6, r: high ? 26 : 22, z: .3, light: true, sync: h => { const k = 1 + .1 * Math.sin(h.t * 34); h.m.scale.set(Math.sign(h.vx) * k, k * (high ? 1.1 : .9), k); }, tick: (h, dt) => { if (Math.random() < dt * 20) spawn("puff", X(h.x), Y(h.y), .2, V(rand(-1, 1), rand(1, 2), 0), .25, .12, { g: -2 }); } });
+}
+const DISC_T = (() => { const g = new THREE.Group(); g.add(mk(new THREE.CylinderGeometry(.5, .5, .12, 28), null, { mat: toonT("#ffc928"), ol: .02 })); g.add(at(mk(new THREE.TorusGeometry(.33, .05, 8, 24).rotateX(Math.PI / 2), null, { mat: toonT("#d2361f"), ol: 0 }), 0, .07, 0)); return g; })();
+function bossDisc(e, high) {                         // the Turtle: a gold disc skimmed out, and back to him (low: jump it; high: duck it)
+  const y = e.y - (high ? 104 : 26), d = e.dir, v = 520 * (help.slow ? 1 / HELP_SLOW.wind : 1); addHz({ m: DISC_T.clone(), x: e.x + d * 70, y, vx: d * v, r: 22, life: 2.4, z: .3, light: true, tick: (h, dt) => { h.vx -= d * v * .92 * dt; if (h.t > .8 && (h.x - e.x) * d < 30) h.life = h.t; }, sync: h => { h.m.rotation.y += .4; h.m.rotation.x = .25; } });
+}
+const BOSSM = NEW_FIGHTS && BOSSLAB && window.BerryBossMoves ? BerryBossMoves.setup({ S, addHz, SFX, dust, puffs, sparks, rand, approach, later, help, HELP_SLOW, player: () => player, arena: () => arena, world: () => WORLD, time: () => time, groundAt, at: BOSSLAB.at, shake: k => { shake = Math.max(shake, k); }, crest: () => crestT.clone(), voice: foeVoice, zapArcs, move: k => ATTACKS[k],
+  tel: () => telOn() ? FEEL.telegraph.length * (1 + FEEL.telegraph.bigK * .5) : 1, spawnSeed, thorn: (e, x) => spawnThornWarn({ x: x, dir: 0 }, 0), spawnDuckBubble, spawnSparkBall, spawnShock, spawnBlaze, spawnMagma, spawnCandyBat, spawnGeyser, geyserAt: (e, x) => spawnGeyser(e, x), shellspin: shellspinTick, gulp: gulpTick, batPuff, bolt: bossBolt, beam: bossBeam, crescent: bossCrescent, disc: bossDisc }) : null;
+if (BOSSM) { Object.assign(ATTACKS, BOSSM.MV); ATTACKS.branches.pose = BOSSM.BRANCH; }
+function bossKit(d) { const K = BOSSM && BOSSM.KITS[d.id]; if (!K || !d.rig || !d.rig.bl || d.kit) return; const L = K.moves.map(q => q.m); Object.assign(d, { kit: K, atk: L[0], atk2: L[1], more: L.slice(2), near: undefined, big: L.filter(m => ATTACKS[m] && ATTACKS[m].big).concat(K.rage) }); }
 const CRONY_BUILD = { glos: buildGlos, duck: buildDuck, vanvan: buildVanVan, loof: buildLoof, sirocco: buildSirocco, kesh: buildKesh, vinella: buildVinella, crux: buildCrux, turtle: buildTurtle, trumpeto: buildTrumpeto, masterno: buildMasterNo, kingp: buildKingP };
 // look: swaps [[hue, ±width, to, sat ×, light ×]] (the colours near that hue, moved), rot/sat/lit (the rest), tint [hex, k] (her whites, greys and blacks toward a colour),
 // size, wide, tall (her build); acc: what's on her head. quick: the small, fast one (its rests shorter); heavy: the big one (slower, more life)
@@ -26391,13 +26478,14 @@ function cronyPaint(r, L, keep) {                    // every material on the ri
 function cronyAcc(r, C) {                            // what's on its head, to know it by: sized to its head as built
   const head = r.head; if (!head) return; r.root.updateMatrixWorld(true); const hb = new THREE.Box3(), inv = new THREE.Matrix4().copy(head.matrixWorld).invert();
   head.traverse(o => { if (o.isMesh && o.visible && o.geometry) { o.geometry.computeBoundingBox(); hb.union(o.geometry.boundingBox.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld))); } });
+  if (r.headBox) hb.copy(r.headBox);                 // (a model with bones: its head as measured)
   if (hb.isEmpty()) return; const c = hb.getCenter(new THREE.Vector3()), s = hb.getSize(new THREE.Vector3()), H = s.y, R = Math.max(s.x, s.z) * .5 * (C.look.accR ?? .85), top = hb.max.y, fx = hb.max.x;
   c.y = hb.min.y + H * (C.look.accY ?? .4) - H * .12;   // (at its brow: a tall hat, a crest or ears above it left out)
   const M = r.M, P = r.P, A = M(C.look.accCol || "#1d1c22"), g = new THREE.Group(); head.add(g);
   (C.look.acc || []).forEach(k => {
     if (k === "band") { g.add(at(P(new THREE.TorusGeometry(R * .98, H * .045, 8, 32).rotateX(Math.PI / 2), A, .02), c.x, c.y + H * .12, c.z)); [-1, 1].forEach(sd => { const t = P(bx(R * .5, H * .06, H * .05), A, .015); t.rotation.z = sd * .5 + .3; g.add(at(t, c.x - R * 1.05, c.y + H * .08 - sd * H * .04, c.z + sd * H * .04)); }); }
     if (k === "horns") [-1, 1].forEach(sd => { const h = P(new THREE.ConeGeometry(R * .17, H * .32, 10), A, .02); h.rotation.x = sd * .45; g.add(at(h, c.x, top - H * .02, c.z + sd * R * .55)); });
-    if (k === "cap") { const cy = top - H * (C.look.capDown ?? .3); g.add(at(P(new THREE.SphereGeometry(R * .78, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), A, .02), c.x, cy, c.z)); const b = P(cyl(R * .55, R * .55, H * .035, 20), A, .015); b.scale.z = .85; g.add(at(b, c.x + R * .62, cy, c.z)); }
+    if (k === "cap") { const cy = top - H * (C.look.capDown ?? (r.bl ? .12 : .3)); g.add(at(P(new THREE.SphereGeometry(R * .78, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), A, .02), c.x, cy, c.z)); const b = P(cyl(R * .55, R * .55, H * .035, 20), A, .015); b.scale.z = .85; g.add(at(b, c.x + R * .62, cy, c.z)); }
     if (k === "goggles") { [-1, 1].forEach(sd => { const ring = P(new THREE.TorusGeometry(R * .2, R * .06, 8, 20).rotateY(Math.PI / 2), A, .015); g.add(at(ring, fx + R * .02, c.y + H * .14, c.z + sd * R * .3)); g.add(at(new THREE.Mesh(new THREE.CircleGeometry(R * .17, 20).rotateY(Math.PI / 2), M("#9fe3ff")), fx + R * .03, c.y + H * .14, c.z + sd * R * .3)); });
       g.add(at(P(new THREE.TorusGeometry(R * 1.0, H * .028, 6, 32).rotateX(Math.PI / 2), A, .015), c.x, c.y + H * .14, c.z)); }
     if (k === "patch") { g.add(at(P(new THREE.CylinderGeometry(R * .2, R * .2, R * .05, 16).rotateZ(Math.PI / 2), A, .015), fx + R * .02, c.y + H * .12, c.z + R * .28)); const st = P(new THREE.TorusGeometry(R * 1.0, H * .02, 6, 32).rotateX(Math.PI / 2), A, .01); st.rotation.x = .45; g.add(at(st, c.x, c.y + H * .16, c.z)); }
@@ -26414,7 +26502,7 @@ function cronyFoe(main, C) {                          // its foe: its boss's num
     near: C.near || undefined, portraitY: main.portraitY };
   if (!d.rig) return null; delete d.hw0; delete d.h0; delete d.arenaK; if (C.vox) FOE_VOX[C.id] = C.vox; return d;
 }
-WORLDS.forEach((W, w) => { const f0 = W.foes; const wrap = () => { const L = f0(); if (!L.__cron) { L.__cron = true; wrap.__list = L; (CRONIES[w] || []).forEach(C => { const d = cronyFoe(L[0], C); if (d) L.push(d); }); } return L; }; W.foes = wrap; });
+WORLDS.forEach((W, w) => { const f0 = W.foes; const wrap = () => { const L = f0(); if (!L.__cron) { L.__cron = true; L.forEach(bossKit); wrap.__list = L; (CRONIES[w] || []).forEach(C => { const d = cronyFoe(L[0], C); if (d) L.push(d); }); } return L; }; W.foes = wrap; });
 function assignCronies() {                           // each world's other ways out: its cronies' rooms
   WORLDS.forEach((W, w) => { const C = CRONIES[w]; if (!C || !MAIN_DOOR[w]) return;
     W.stages.forEach(q => { if (q && q.boss && !q.arena && (q.toWorld !== undefined || q.end)) { const c = C.findIndex(k => k.at === q.cell); if (q.cell === MAIN_DOOR[w]) { q.foe = 0; delete q.crony; } else if (c >= 0) { q.crony = C[c].id; q.foe = (w === 0 ? 2 : 1) + c; } } }); });
@@ -30866,7 +30954,7 @@ const BOSS_BREAK = 3, BREAK_GAP = .75, BREAK_INV = .5;
 function bossBreak(e, kind) {
   if (e.dead || e.gone || e.leaf || e.under || e.stag || e.down || e.chide || kind === "stomp" || (player.combo && (player.combo.level || 0) >= 2)) return;
   if (time - (e.brkT ?? -9) > BREAK_GAP) e.brkN = 0;
-  e.brkT = time; e.brkN = (e.brkN || 0) + 1; if (!e.brkAt) e.brkAt = BOSS_BREAK + (Math.random() < .35 ? 1 : 0);
+  e.brkT = time; e.brkN = (e.brkN || 0) + 1; if (!e.brkAt) e.brkAt = BOSS_BREAK + (e.def.kit && e.stg > 1 ? -1 : Math.random() < .35 ? 1 : 0);   // (bossmoves.js: sooner, near the end of its life)
   if (e.brkN < e.brkAt) return;
   e.brkN = 0; e.brkAt = 0; e.breakAt = time + .07;   // (a beat after the blow lands)
 }
@@ -30874,7 +30962,8 @@ function bossBreakOut(e, p) {
   e.breakAt = undefined; if (e.dead || e.gone || e.leaf || e.under || e.chide || e.atk) return;   // (mid-swing in its armor: the swing itself is the answer)
   const D = e.def, dx = p.x - e.x, lo = arena ? arena.l : 0, hi = arena ? arena.r : WORLD, d = -(Math.sign(dx) || e.dir);
   Object.assign(e, { hurtT: 0, juggleT: 0, windup: 0, recoil: 0, backoff: 0, brainT: 0, steer: false, dashT: 0 });
-  e.inv = Math.max(e.inv, BREAK_INV); e.atkCd = Math.min(e.atkCd, .35); e.dir = Math.sign(dx) || e.dir; e.sq = -.25; e.sqv = 0;
+  if (D.kit && e.onGround && BOSSM.counter(e, p)) return;   // (or it stands its ground, and gives it back: bossmoves.js)
+  e.inv = Math.max(e.inv, BREAK_INV); e.atkCd = Math.min(e.atkCd, D.kit ? .12 : .35); e.dir = Math.sign(dx) || e.dir; e.sq = -.25; e.sqv = 0;
   if (D.swim) { e.vx = d * 560; e.vy = -220; }   // (a swimmer: a kick away through the water)
   else { const wall = e.x + d * 260 < lo + 80 || e.x + d * 260 > hi - 80 || (!e.plat && !solidAt(e.x + d * 330));   // (backed in, or a drop or the water behind it, as far as the leap goes: over your head. Was 220 px for a ~290 px leap: TEAL into D8's sea, 2026-11-02)
     const vx = (wall ? -d : d) * (wall ? 470 : 430), vy = wall ? -920 : -680; e.dodgeHop = !wall;
@@ -31328,7 +31417,7 @@ function hitEnemy(dir, kind) {
   if (e.def && e.def.id === "lossst" && lossstHit(e, dir, kind)) return true;   // (Lossst: Camila's tackle, his guard against a second one, Rose on his chandelier)
   if (e.under && e.under.phase !== "up") { e.under.hits++; e.under.hitT = time; }   // (under her ledge: three and off she comes)
   const arm = bigAtk(e) || (e.atk === "charge" || e.atk === "act") && !e.under && !e.leaf && kind !== "tackle" && !(player.combo && (player.combo.level || 0) >= 2); if (arm) { e.armorAt = time; SFX.armor(); }   // (a boss's big attack: not even a tackle or a charged combo breaks it)   // (armored in its attack, as the big baddies are: hurt, the attack comes on. 2026-10-28)
-  e.hitT = time; e.hp -= heroDmg(kind); e.inv = kind === "punch" || kind === "jab" || kind === "cut" || kind === "slash" ? .1 : .22; e.flash = .14; if (!arm) { e.hurtT = (kind === "jab" || kind === "cut" ? .5 : .35) * feelStun(kind, e.hp <= 0); e.atk = null; e.atkCd = Math.max(e.atkCd, 1); e.backoff = Math.random() < .5 ? rand(.3, .6) : 0; e.brainT = 0; }   // half-hearts: 2 + ATK power
+  e.hitT = time; e.hp -= heroDmg(kind); e.inv = kind === "punch" || kind === "jab" || kind === "cut" || kind === "slash" ? .1 : .22; e.flash = .14; if (!arm) { e.hurtT = (kind === "jab" || kind === "cut" ? .5 : .35) * feelStun(kind, e.hp <= 0); e.atk = null; e.atkCd = Math.max(e.atkCd, e.def.kit ? .4 : 1); e.backoff = e.def.kit ? 0 : Math.random() < .5 ? rand(.3, .6) : 0; e.brainT = 0; }   // half-hearts: 2 + ATK power
   hitPitch = feelPitch(); if (kind === "stomp") SFX.stomp(); else { SFX.hit((HIT_W[kind] || 1) * 1.15, hitChain(), swordOn()); SFX.bite(swordOn(), (HIT_W[kind] || 1) * 1.15); }
   SFX.body(e.def ? e.def.h : foe.h, true, kind === "stomp" ? .7 : (HIT_W[kind] || 1) * 1.15); hitPitch = 1;   // (on the boss's body: heavier)
   [...pipsEl.children].forEach((pip, i) => { if (i >= Math.ceil(e.hp / 2) && !pip.classList.contains("lost")) { pip.classList.add("lost", "pop"); setTimeout(() => pip.classList.remove("pop"), 250); } });
@@ -31417,7 +31506,7 @@ function limbReach(p) {                              // bare-handed fighters: ho
 }
 // ── clashes (the user, 2026-10-18): your attack and an enemy's connecting at the same moment: neither lands, and you bounce off each other
 const CLASH_LEAD = .1, CLASH_PAD = 26;                 // your swing counts a tenth of a second before it lands; its blow counts when it's all but on you
-const BB_BODY = new Set(["lunge", "leap", "flop", "sting", "roll"]), BOSS_BODY = new Set(["tidedash", "shellspin", "swoop", "bellyflop", "nrFly", "drTornado"]), BODY_HURT_BOSS = new Set([...BOSS_BODY, "nrRush"]);   // attacks that are the body itself flying at you
+const BB_BODY = new Set(["lunge", "leap", "flop", "sting", "roll"]), BOSS_BODY = new Set(["tidedash", "shellspin", "tuSpin", "swoop", "bellyflop", "nrFly", "drTornado"]), BODY_HURT_BOSS = new Set([...BOSS_BODY, "nrRush"]);   // attacks that are the body itself flying at you
 function tryClash(p, T, hb, pb) {
   const e = T.e, boss = e === enemy || !!(duo && duo.some(d => d.e === e));
   if (p.combo || e.recoil > 0 || !(boss ? e.atk === "act" && !e.hide : e.atk === "go" && e.T && e.hurtT <= 0)) return false;
@@ -31592,7 +31681,8 @@ function hurtPlayer(d, src) {
   if (p.block && p.face === -d && !overhead) {
     if (src && src.m && !src.reflected && time - (p.blockAt ?? -9) < PARRY_WIN && Math.abs(src.vx) + Math.abs(src.vy) > 60) { parry(p, src, d); { const e = src.owner || partFoesAll().filter(f => (f.x - p.x) * p.face > 0).sort((a, b) => Math.abs(a.x - p.x) - Math.abs(b.x - p.x))[0]; if (e) blkArch("parry", e, parrySide(p, e)); } return false; }   // just in time: sent back
     if (!src && hurtBy && !hurtBy.dead && time - (p.blockAt ?? -9) < PARRY_WIN) { parryMelee(p, hurtBy, d); return false; }   // a blow, just in time: parried, them off balance (2026-11-02)
-    if (guardBreaker(hurtBy || (src && src.owner))) { guardBreak(p, d); if (src) src.life = Math.min(src.life, src.t); return false; }   // a big one's: the guard breaks
+    if (src && src.melee && src.owner && !src.owner.dead && time - (p.blockAt ?? -9) < PARRY_WIN) { src.life = Math.min(src.life, src.t); src.owner.atk = null; src.owner.str = 0; parryMelee(p, src.owner, d); return false; }   // (a boss's own blow, just in time: it reels: bossmoves.js)
+    if (!(src && src.light) && guardBreaker(hurtBy || (src && src.owner))) { guardBreak(p, d); if (src) src.life = Math.min(src.life, src.t); return false; }   // a big one's: the guard breaks
     if (!guardTake(p, d, (src && src.gw) || 1)) blockHit(p, d); if (src) src.life = Math.min(src.life, src.t); return false; }   // guarded (the fifth blow on it breaks it: guardTake)
   if (src && src.daze) { src.life = Math.min(src.life, src.t); dazePlayer(p); return true; }   // Crux's city: the dizzy swirl only scrambles you
   freezeReset(); takeHit(p, hurtK(src)); updateHearts(true); p.combo = null; p.chargeT = 0; p.chargeLv = 0; p.tkCharge = null;    // each hit costs a level of ATK power
@@ -32639,7 +32729,7 @@ window.BERRY_UI = { get state() {           // (phone build: what's on screen, f
   if (menuUp || achOpen || lvlOpen || paused || modalOpen || statsUp) return "menu";   // (the menus: the pad shows, to move through them; the corner goes back)
   return mode === "play" ? (hideout && player && player.sit ? "sit" : player && player.cons && consFr && !player.cons.menu ? ((CARTS.find(q => q.id === consFr.id) || {}).pad ? "conspad" : "cons") : "play") : mode === "world" || mode === "opp" || (mode === "select" && lookPick) ? "back" : "none"; },
   get idle() { return !edOpen && (titleUp || (menuUp && menuUp !== "map") || (mode === "select" && !lookPick && !story)); } };   // (nothing lost by reloading into an update: the story saves in every room)
-window.__game = { rampRooms, rampSeams, scoreHour, PC_REC, goWorldNow, arrivalRoom, get patrol() { return patrol; }, maybePatrol, patrolSpotted, get patrolOff() { return patrolOff; }, get patrolLock() { return patrolLock; }, get npcs() { return npcs; }, get loot() { return loot; }, bag, openItems, closeItems, useItem, openNpc, closeNpc, get npcUp() { return npcUp; }, get itemsUp() { return itemsUp; }, dropLoot, itemPlan, swapHero, callCat, get gl() { return { renderer, scene, actors, camera }; }, get audio() { return { ac, sfxBus, sfxOn, bgm, SFX, bugs, smp }; }, get uprise() { return { goal: upGoal, pct: upPct, store: upStore, runPts: upRunPts, caps }; }, get skirmish() { return skirmish; }, setUpOverride(v) { upOverride = v; }, maybeSkirmish, get restCamp() { return restCamp; }, CRATE_AT, get feel() { return { hitstop, slowMo, camKick, camPush, chainN }; }, get warming() { return warming; }, perf() { const n = PERF.n || 1, o = { update: +(PERF.u / n).toFixed(2), render: +(PERF.r / n).toFixed(2), frameMs: +(PERF.dt / n * 1000).toFixed(1), calls: renderer.info.render.calls, tris: renderer.info.render.triangles, px: renderer.getPixelRatio() }; PERF.u = PERF.r = PERF.n = PERF.dt = 0; return o; },
+window.__game = { get bossMoves() { return BOSSM; }, get attacks() { return ATTACKS; }, rampRooms, rampSeams, scoreHour, PC_REC, goWorldNow, arrivalRoom, get patrol() { return patrol; }, maybePatrol, patrolSpotted, get patrolOff() { return patrolOff; }, get patrolLock() { return patrolLock; }, get npcs() { return npcs; }, get loot() { return loot; }, bag, openItems, closeItems, useItem, openNpc, closeNpc, get npcUp() { return npcUp; }, get itemsUp() { return itemsUp; }, dropLoot, itemPlan, swapHero, callCat, get gl() { return { renderer, scene, actors, camera }; }, get audio() { return { ac, sfxBus, sfxOn, bgm, SFX, bugs, smp }; }, get uprise() { return { goal: upGoal, pct: upPct, store: upStore, runPts: upRunPts, caps }; }, get skirmish() { return skirmish; }, setUpOverride(v) { upOverride = v; }, maybeSkirmish, get restCamp() { return restCamp; }, CRATE_AT, get feel() { return { hitstop, slowMo, camKick, camPush, chainN }; }, get warming() { return warming; }, perf() { const n = PERF.n || 1, o = { update: +(PERF.u / n).toFixed(2), render: +(PERF.r / n).toFixed(2), frameMs: +(PERF.dt / n * 1000).toFixed(1), calls: renderer.info.render.calls, tris: renderer.info.render.triangles, px: renderer.getPixelRatio() }; PERF.u = PERF.r = PERF.n = PERF.dt = 0; return o; },
   get player() { return player; }, get enemy() { return enemy; }, get mode() { return mode; }, get rig() { return rig; }, get foe() { return foe; }, get beaten() { return beaten; }, get audioState() { return ac ? ac.state : "none"; }, get hz() { return hz; }, update, render, hitEnemy, camera, scene, get roster() { return roster; }, get lineup() { return lineup; }, KIT, rebuildRoster, pick, showSelect, FOES, showOpp, setOpp, pickOpp, setScreen, get baddies() { return baddies; }, get bossIn() { return bossIn; }, spawnBaddies, bossArrive, BB_TYPES, makeBaddy, syncBugs, syncMusic, easing, get pal() { return pal; }, get pets() { return pets; },
   get sadSpots() { return sadSpots; }, get wild() { return wild; }, get arena() { return arena; }, startShowdown, arenaPick, get petRuns() { return petRuns; }, get catRun() { return petRuns.find(r => r.sp === "cat") || null; }, get tamed() { return tamed; }, ALLIES, allyRig, get ally() { return allies[0] || null; }, get allies() { return allies; }, get allyHere() { return allyHere; }, get buddyAt() { return buddyAt; }, get strays() { return strays; }, WILD_CATS, WILD_DOGS, wildRig, wildSpawn, kindNow, dayPos, catchCat, catStay, heroShot, maybeCameo, get cameo() { return cameo; }, hurtPlayer, makeBubble, onReset, maybeEJ, ejJoin, ejEnd, startChide, syncMusic, syncWeapon, weaponSvg, dazePlayer, get crates() { return crates; }, get healBerries() { return healBerries; }, hitCrate, CRATE_AT, ejDef, CHIDES, get ej() { return ej; }, bossArrive, get bossIn() { return bossIn; }, get baddies() { return baddies; }, bossPortrait, get trap() { return trap; }, get dayClock() { return dayClock; }, get worldStack() { return worldStack; }, get entrySide() { return entrySide; }, get stayCols() { return stayCols; }, showLvl, levelGo, get lvlOpen() { return lvlOpen; }, get stronghold() { return stronghold; }, spawnTrapdoor, maybeTrapdoor, enterStronghold, keysGot, shClear, get bepEv() { return bepEv; }, get bepRun() { return bepRun; }, get sadFate() { return sadFate; }, gotoStage(i) { cine = null; stage = i; trail.push(i); exitOpen = false; $("exitCue").classList.add("hidden"); oppSel = STAGES[i].foe; FOES.forEach(hideFoe); foe = FOES[oppSel]; enemy = makeFoeState(foe, WORLD - 360); clockEnter(i); setScreen(i); clearBaddies(); spawnBaddies(i); spawnGifts(); }, get gifts() { return gifts; }, get intro() { return intro; }, get cine() { return cine; }, showAch, showSelect, get trail() { return trail; }, get exitOpen() { return exitOpen; }, get sleepPlan() { return sleepPlan; }, get roomsDone() { return roomsDone; }, get dayHeld() { return dayHeld; }, goBack, groundAt, get hideout() { return hideout; }, startBeps, enterHideout, get shore() { return shore; }, get friends() { return friends; }, spawnFriends, rollSad, cheerUp, showWorlds, setWorldSel, chooseWorld, setWorld, get world() { return world; }, get level() { return level; }, get stage() { return stage; }, get hour() { return hour; }, GAPS, PLATFORMS, STAGES, splashDown,
   bossStep, bbStep, makeBaddy, syncBaddy, setWorld, get enemyState() { return enemy; }, get GAPS() { return GAPS; }, groundAt, treasureMarks, mapOwned, SECRET_X, openPause, closePause, drawPauseMap, syncMini, openNpc,
