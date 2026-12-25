@@ -39,7 +39,7 @@ window.BerryBoss = (() => {
     gest: [[[.28, { Ap: 150, Ar: .62, Ao: 20, Af: 60, hc: 12, lean: 2, hr: -20, tw: 20 }], [.62, { Ap: 128, Ar: .72, Ao: 24, Af: 60, hc: -8, lean: 2, hr: -20, tw: 20, Aw: 30 }], [.9, { Ap: 150, Ar: .62, Ao: 20, Af: 60, hc: 8, lean: 2, hr: -20, tw: 20, Aw: -20 }], [1.25, {}]],
       [[.35, { Bp: -20, Bo: 60, Br: .45, Bf: 85, Ap: -20, Ao: 60, Ar: .45, Af: 85, hz: .14, side: -8, hc: 10, lean: -4 }], [1.2, { Bp: -20, Bo: 60, Br: .45, Bf: 85, Ap: -20, Ao: 60, Ar: .45, Af: 85, hz: -.1, side: 7, hc: -10, lean: -4 }], [1.6, {}]]] };
   BOSS.duck = { hl: .06, land: 1.3, stand: { hy: -.1, lean: 4, nod: 3, Ap: 38, Ao: 34, Ar: .66, Af: 50, Ag: .8, Bp: 52, Bo: 30, Br: .6, Bf: 45, Bg: .8, ax: -.2, az: .12, bx: .26, bz: .12, hr: -10, tw: 6 },
-    walk: { arm: 34, lean: 9, lift: .42, sway: 15, hip: 14, len: 1.5 }, soft: [[["Tail0", "Tail1"], 150, 7, 0]],
+    walk: { arm: 34, lean: 9, lift: .42, sway: 15, hip: 14, len: 1.5 }, soft: [[["Tail0", "Tail1"], 150, 7, 0], [["Tuft0", "Tuft1"], 420, 13, 0]],
     idle: (p, t) => { const b = Math.abs(Math.sin(t * 3.4)); p.add("hy", .09 * b - .03); p.add("side", 5 * Math.sin(t * 3.4)); p.add("Ap", 14 * Math.sin(t * 3.4 + .5)); p.add("Bp", -14 * Math.sin(t * 3.4 + .5)); p.add("hc", -5 * Math.sin(t * 3.4 - .6)); p.add("Ar", .05 * b); },
     gest: [[[.12, { Ao: 80, Bo: 80, Ar: .8, Br: .8, hy: .05 }], [.24, { Ao: 25, Bo: 25, Ar: .8, Br: .8, hy: -.15 }], [.36, { Ao: 85, Bo: 85, Ar: .85, Br: .85, hy: .05, jaw: 18 }], [.48, { Ao: 25, Bo: 25, Ar: .8, Br: .8, hy: -.15 }], [.6, { Ao: 85, Bo: 85, Ar: .85, Br: .85, hy: .05, jaw: 18, nod: -14 }], [.95, {}]],
       [[.2, { Ap: 92, Ao: 5, Ar: .9, Aw: -30, lean: 10, Ag: 0 }], [.4, { Ap: 95, Ao: 5, Ar: .75, Aw: 40, lean: 8, Ag: .6 }], [.6, { Ap: 92, Ao: 5, Ar: .9, Aw: -30, lean: 10, Ag: 0 }], [.8, { Ap: 95, Ao: 5, Ar: .75, Aw: 40, lean: 8, Ag: .6 }], [1.1, {}]]] };
@@ -114,7 +114,7 @@ window.BerryBoss = (() => {
     // what it's doing now: a key (a change of it starts a new pose out of the old one) and the pose it's after
     function aim(e, r, L, dt, v) {
       const C = L.C, t = L.T, st = L.stand, add = (n, x) => { v[I[n]] += x; }; v.set(st); let key = "idle", hl = C.hl, free = false, gait = 0;
-      const M = e.atk ? G.move(e.move) : null, ax = Math.abs(e.vx), low = e.maxHp ? 1 - clamp(e.hp / e.maxHp, 0, 1) : 0;
+      const M = e.atk ? G.move(e.move) : null, ax = Math.abs(e.vx), low = e.maxHp ? 1 - clamp((e.hp ?? e.maxHp) / e.maxHp, 0, 1) : 0;
       if (e.dead) { key = "dead" + (e.deathT < .22 ? 1 : 2); hl = .06; mixTo(v, e.deathT < .22 ? ALL.down1 : ALL.down2, st, 1); }
       else if (e.under && e.under.phase !== "up") { key = "crawl"; mixTo(v, ALL.crawl, st, 1); gait = ax > 5 ? 1 : 0; if (e.move === "underswipe") { key = "swipe"; const u = e.under.t; mixTo(v, u < .22 ? { Ap: 150, Ar: .9, Ao: 40, tw: -20 } : { Ap: 70, Ar: 1, Ao: -8, tw: 26, hx: .06 }, st, 1); hl = u < .22 ? .07 : .03; } }
       else if (e.rollB || (e.dodgeHop && !e.onGround)) { key = e.rollB ? "roll" : "flip"; hl = .05; free = true; mixTo(v, ALL.tuck, st, 1); v[I.flip] = 0; }
@@ -208,7 +208,7 @@ window.BerryBoss = (() => {
       if (B.Bulb) B.Bulb.scale.setScalar(1 + (ch ? .16 * ch * Math.sin(t * 40) : .03 * Math.sin(t * 3))); if (B.Brain) { const b = 1 + (.03 + .07 * ch) * Math.sin(t * (4 + 20 * ch)); B.Brain.scale.set(b, 2 - b, b); }
       // faces
       if (dt > 0) { L.blink -= dt; if (L.blink < -.11) L.blink = rnd(1.6, 4.5); L.wince = Math.max(0, (L.wince || 0) - dt); L.shout = lerp(L.shout || 0, act && e.actT < .5 ? 1 : 0, 1 - Math.exp(-dt * 16)); L.fierce = lerp(L.fierce || 0, e.atk ? 1 : e.tireT > 0 ? -.6 : low(e) * .3, 1 - Math.exp(-dt * 12)); }
-      const shut = e.dead || L.wince > 0 || (e.hurtT > .12) ? .16 : L.blink < 0 ? .08 : 1 - .26 * Math.max(0, L.fierce) + (ch > .85 ? .3 : 0) - (e.tireT > 0 ? .4 : 0); ["L", "R"].forEach((k, i) => { const E = B["Eye" + k]; if (E) E.scale.set(1, lerp(E.scale.y, clamp(shut, .06, 1.15), dt > 0 ? .55 : 1), 1); const Br = B["Brow" + k]; if (Br) { rot["Brow" + k] = rot.Head.clone().multiply(new Q4().setFromAxisAngle(X1, (i ? 1 : -1) * -.22 * L.fierce)); } }); if (B.Mouth) { const s = L.shout || 0; B.Mouth.scale.set(1, 1 + s * .9, 1 - s * .12); }
+      const shut = e.dead || L.wince > 0 || (e.hurtT > .12) ? .16 : L.blink < 0 ? .08 : 1 - .26 * Math.max(0, L.fierce) + (ch > .85 ? .3 : 0) - (e.tireT > 0 ? .4 : 0); ["L", "R"].forEach((k, i) => { const E = B["Eye" + k]; if (E) E.scale.set(1, lerp(E.scale.y || 1, clamp(shut, .06, 1.15), dt > 0 ? .55 : 1), 1); const Br = B["Brow" + k]; if (Br) { rot["Brow" + k] = rot.Head.clone().multiply(new Q4().setFromAxisAngle(X1, (i ? 1 : -1) * -.22 * L.fierce)); } }); if (B.Mouth) { const s = L.shout || 0; B.Mouth.scale.set(1, 1 + s * .9, 1 - s * .12); }
       // onto the bones, and what trails
       const W_ = {}; const put = b => { const n = b.name, pq = b.parent.isBone ? W_[b.parent.name] : null; const w = rot[n] || (pq ? pq.clone() : new Q4()); W_[n] = w; b.quaternion.copy(pq ? pq.clone().invert().multiply(w) : w); if (n === "Hips") b.position.copy(H); }; L.list.forEach(put);
       const wq = new Q4(), ms = L.m.matrixWorld.decompose(td, wq, te); void ms; const wi = wq.clone().invert(), gd = new V3(0, -1, 0);
@@ -222,7 +222,7 @@ window.BerryBoss = (() => {
       // the game's own lights on it: hit, armour, the telegraph's glow
       G.tint(e, r); const gy = G.Y(G.groundBelow(e)), ss = clamp(1 - (G.Y(e.y) - gy) / 9, .3, 1); r.shadow.position.set(G.X(e.x), gy + .02, e.z || 0); r.shadow.scale.setScalar(ss * ks);
     };
-    const low = e => e.maxHp ? 1 - clamp(e.hp / e.maxHp, 0, 1) : 0;
+    const low = e => e.maxHp ? 1 - clamp((e.hp ?? e.maxHp) / e.maxHp, 0, 1) : 0;
 
     // where a hand, a foot or any bone of it is, in the game's px: "A", "B" its hands, "a", "b" its feet
     o.at = (e, w) => { const r = e.def.rig, L = r.bl; if (!L) return { x: e.x + e.dir * 60, y: e.y - 60 }; const near = L.face > 0 ? "R" : "L", far = L.face > 0 ? "L" : "R", n = w === "A" ? "Hand" + near : w === "B" ? "Hand" + far : w === "a" ? "Foot" + near : w === "b" ? "Foot" + far : w, b = L.B[n]; if (!b) return { x: e.x + e.dir * 60, y: e.y - 60 };
